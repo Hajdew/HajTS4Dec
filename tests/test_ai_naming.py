@@ -33,6 +33,33 @@ def helper(value):
 
 
 class AiNamingTestCase(unittest.TestCase):
+    def test_ollama_chat_payload_sets_num_ctx(self):
+        captured = {}
+
+        def fake_request(url, payload=None, timeout=10):
+            captured["url"] = url
+            captured["payload"] = payload
+            return {"message": {"content": '{"a": "b"}'}}
+
+        with mock.patch.object(ai_naming, "_request_json", side_effect=fake_request):
+            content = ai_naming._ollama_chat("http://127.0.0.1:11434/", "test-model", "short prompt")
+
+        self.assertEqual(content, '{"a": "b"}')
+        self.assertEqual(captured["url"], "http://127.0.0.1:11434/api/chat")
+        options = captured["payload"]["options"]
+        self.assertEqual(options["temperature"], 0.1)
+        self.assertEqual(options["num_ctx"], ai_naming.DEFAULT_NUM_CTX)
+        self.assertEqual(captured["payload"]["format"], "json")
+        self.assertFalse(captured["payload"]["stream"])
+        # Większy prompt -> większy kontekst (ale nie ponad MAX_NUM_CTX).
+        big = "x" * 200000
+        self.assertEqual(ai_naming._context_size(big), ai_naming.MAX_NUM_CTX)
+        self.assertGreater(ai_naming._context_size("x" * 60000), ai_naming.DEFAULT_NUM_CTX)
+
+    def test_default_model_is_deepseek(self):
+        if "HAJTS4DEC_OLLAMA_MODEL" not in os.environ:
+            self.assertEqual(ai_naming.DEFAULT_MODEL, "deepseek-coder-v2:16b")
+
     def test_parse_suggestions_plain_and_fenced(self):
         self.assertEqual(ai_naming.parse_suggestions('{"a": "b"}'), {"a": "b"})
         self.assertEqual(ai_naming.parse_suggestions('```json\n{"a": "b"}\n```'), {"a": "b"})

@@ -1,8 +1,9 @@
 ﻿"""Opcjonalne automatyczne nazywanie funkcji, metod i klas przez lokalny model AI.
 
 Współpracuje z lokalnie uruchomioną aplikacją **Ollama** (domyślnie
-``http://127.0.0.1:11434``). Model dostaje kod źródłowy i listę nazw
-definicji, a w odpowiedzi zwraca obiekt JSON ``stara_nazwa -> nowa_nazwa``.
+``http://127.0.0.1:11434``, domyślny model ``deepseek-coder-v2:16b``).
+Model dostaje kod źródłowy i listę nazw definicji, a w odpowiedzi zwraca
+obiekt JSON ``stara_nazwa -> nowa_nazwa``.
 
 Wynik jest zawsze walidowany przed podmianą:
 
@@ -28,8 +29,13 @@ import urllib.request
 import naming
 
 DEFAULT_URL = os.environ.get("HAJTS4DEC_OLLAMA_URL", "http://127.0.0.1:11434")
-DEFAULT_MODEL = os.environ.get("HAJTS4DEC_OLLAMA_MODEL", "qwen2.5-coder:7b")
+# Tested on real MCCC 2026 modules: no refusals, handles medium files, fits 12 GB VRAM.
+DEFAULT_MODEL = os.environ.get("HAJTS4DEC_OLLAMA_MODEL", "deepseek-coder-v2:16b")
 DEFAULT_TIMEOUT = 300
+# Ollama's default context is often too small for whole decompiled files (HTTP 400),
+# so the context is raised explicitly and grown with the prompt size.
+DEFAULT_NUM_CTX = int(os.environ.get("HAJTS4DEC_OLLAMA_NUM_CTX", "16384"))
+MAX_NUM_CTX = 32768
 
 SYSTEM_PROMPT = (
     "You are a Python refactoring assistant for decompiled game mod code. "
@@ -83,6 +89,12 @@ def is_available(url=None, timeout=2):
         return False
 
 
+def _context_size(prompt):
+    """Dobiera num_ctx tak, żeby cały prompt się zmieścił (z zapasem)."""
+    needed = int(len(prompt) / 3) + 2048
+    return max(DEFAULT_NUM_CTX, min(MAX_NUM_CTX, needed))
+
+
 def _ollama_chat(url, model, prompt, timeout=DEFAULT_TIMEOUT):
     payload = {
         "model": model,
@@ -92,7 +104,7 @@ def _ollama_chat(url, model, prompt, timeout=DEFAULT_TIMEOUT):
             {"role": "system", "content": SYSTEM_PROMPT},
             {"role": "user", "content": prompt},
         ],
-        "options": {"temperature": 0.1},
+        "options": {"temperature": 0.1, "num_ctx": _context_size(prompt)},
     }
     try:
         data = _request_json(_normalize_url(url) + "/api/chat", payload=payload, timeout=timeout)

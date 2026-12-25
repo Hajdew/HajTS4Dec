@@ -36,13 +36,22 @@ python naming.py path/to/file.py camelCase
 In the **AI naming (Ollama)** box you can turn on automatic naming of
 functions, methods and classes by a local model. It uses
 [Ollama](https://ollama.com/) at `http://127.0.0.1:11434` (editable in the
-GUI, env vars `HAJTS4DEC_OLLAMA_URL` / `HAJTS4DEC_OLLAMA_MODEL`, default model
-`qwen2.5-coder:7b`). No extra Python packages are needed.
+GUI, env vars `HAJTS4DEC_OLLAMA_URL` / `HAJTS4DEC_OLLAMA_MODEL` /
+`HAJTS4DEC_OLLAMA_NUM_CTX`, default model `deepseek-coder-v2:16b`). No extra
+Python packages are needed.
 
 ```bash
-ollama pull qwen2.5-coder:7b
+ollama pull deepseek-coder-v2:16b
 ollama serve
 ```
+
+The model was chosen by benchmarking on real MCCC 2026 modules: unlike
+`qwen2.5-coder:7b`/`14b` it did not refuse any file (the Qwen models declined
+files with occult/gedcom content), and it was ~2.5x faster than
+`bielik-11b-v3.2` (still a good fallback if you prefer a Polish model).
+The request sets `num_ctx` explicitly (16384, growing up to 32768 with the
+prompt size), because Ollama's default context is sometimes too small for a
+whole decompiled file (HTTP 400).
 
 When the checkbox is on, after decompilation every file is sent to the model
 with the list of its `def`/`class` names. The model replies with a JSON
