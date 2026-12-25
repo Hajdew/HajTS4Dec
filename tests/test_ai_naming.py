@@ -1,0 +1,157 @@
+import os
+import sys
+import unittest
+from unittest import mock
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+import ai_naming
+import naming
+
+
+SAMPLE = '''\
+class my_class:
+    def __init__(self):
+        self.value = 0
+
+    def changeMood(self, newMood):
+        self.value = newMood
+
+    def __repr__(self):
+        return "my_class"
+
+
+def doSomething(my_arg):
+    item = my_class()
+    item.changeMood(my_arg)
+    return helper(my_arg)
+
+
+def helper(value):
+    return value
+'''
+
+
+class AiNamingTestCase(unittest.TestCase):
+    def test_parse_suggestions_plain_and_fenced(self):
+        self.assertEqual(ai_naming.parse_suggestions('{"a": "b"}'), {"a": "b"})
+        self.assertEqual(ai_naming.parse_suggestions('```json\n{"a": "b"}\n```'), {"a": "b"})
+        self.assertEqual(ai_naming.parse_suggestions('Oto wynik: {"a": "b"} koniec'), {"a": "b"})
+
+    def test_parse_suggestions_invalid(self):
+        for content in ("", "brak jsona", "[1, 2, 3]", "{\"a\": }"):
+            with self.assertRaises(ai_naming.AiNamingError):
+                ai_naming.parse_suggestions(content)
+
+    def test_list_models_and_availability(self):
+        with mock.patch.object(ai_naming, "_request_json", return_value={"models": [{"name": "qwen2.5-coder:7b"}, {"name": "llama3"}]}):
+            self.assertEqual(ai_naming.list_models("http://127.0.0.1:11434"), ["qwen2.5-coder:7b", "llama3"])
+            self.assertTrue(ai_naming.is_available("http://127.0.0.1:11434"))
+        with mock.patch.object(ai_naming, "_request_json", side_effect=OSError("refused")):
+            self.assertFalse(ai_naming.is_available("http://127.0.0.1:11434"))
+            with self.assertRaises(ai_naming.AiNamingError):
+                ai_naming.list_models("http://127.0.0.1:11434")
+
+    def test_request_suggestions_builds_prompt_and_uses_model(self):
+        captured = {}
+
+        def fake_chat(url, model, prompt, timeout=0):
+            captured.update(url=url, model=model, prompt=prompt, timeout=timeout)
+            return '{"doSomething": "apply_effect"}'
+
+        with mock.patch.object(ai_naming, "_ollama_chat", side_effect=fake_chat):
+            result = ai_naming.request_suggestions(SAMPLE, url="http://127.0.0.1:11434", model="test-model", timeout=5)
+
+        self.assertEqual(result, {"doSomething": "apply_effect"})
+        self.assertEqual(captured["url"], "http://127.0.0.1:11434")
+        self.assertEqual(captured["model"], "test-model")
+        self.assertEqual(captured["timeout"], 5)
+        names_section = captured["prompt"].split("Source code:")[0]
+        self.assertIn("function doSomething", names_section)
+        self.assertIn("class my_class", names_section)
+        self.assertIn("function changeMood", names_section)
+        self.assertNotIn("__init__", names_section)
+        self.assertNotIn("__repr__", names_section)
+        self.assertIn("def doSomething", captured["prompt"])
+
+    def test_sanitize_suggestions_filters_and_normalizes(self):
+        suggestions = {
+            "doSomething": "applyEffect",      # funkcja -> snake_case
+            "my_class": "sim_state",           # klasa -> PascalCase
+            "changeMood": "class",             # słowo kluczowe -> odrzucone
+            "helper": "123abc",                # zły identyfikator -> odrzucone
+            "__init__": "setup",               # dunder -> odrzucone
+            "nie_ma_takiej": "cokolwiek",      # spoza definicji -> odrzucone
+            "doSomething": "applyEffect",
+        }
+        result = ai_naming.sanitize_suggestions(SAMPLE, suggestions)
+        self.assertEqual(result.get("my_class"), "SimState")
+        self.assertEqual(result.get("doSomething"), "apply_effect")
+        self.assertNotIn("changeMood", result)
+        self.assertNotIn("__init__", result)
+        self.assertNotIn("helper", result)
+        self.assertNotIn("nie_ma_takiej", result)
+
+    def test_sanitize_suggestions_skips_collisions_and_duplicates(self):
+        # "helper" i "item" już istnieją w kodzie -> nie można ich zająć.
+        suggestions = {"doSomething": "helper", "changeMood": "item"}
+        self.assertEqual(ai_naming.sanitize_suggestions(SAMPLE, suggestions), {})
+        # Nazwa klasy jest normalizowana do PascalCase, więc "my_class" -> "MyClass".
+        self.assertEqual(ai_naming.sanitize_suggestions(SAMPLE, {"my_class": "my_class"}), {"my_class": "MyClass"})
+        # Funkcja nie może dostać nazwy, która po normalizacji koliduje z istniejącą funkcją.
+        self.assertEqual(ai_naming.sanitize_suggestions(SAMPLE, {"doSomething": "Helper"}), {})
+        # Klasa "Helper" to inny identyfikator niż funkcja "helper" (wielkość liter ma znaczenie).
+        self.assertEqual(ai_naming.sanitize_suggestions(SAMPLE, {"my_class": "helper"}), {"my_class": "Helper"})
+
+        # Dwie funkcje nie mogą dostać tej samej nowej nazwy.
+        suggestions = {"doSomething": "run_action", "helper": "runAction"}
+        result = ai_naming.sanitize_suggestions(SAMPLE, suggestions)
+        self.assertEqual(len(result), 1)
+        self.assertEqual(list(result.values()), ["run_action"])
+
+    def test_rename_source_with_ai_renames_definitions_and_usages(self):
+        response = '{"doSomething": "apply_effect", "my_class": "sim_state", "changeMood": "set_mood"}'
+        with mock.patch.object(ai_naming, "_ollama_chat", return_value=response):
+            new_source, mapping = ai_naming.rename_source_with_ai(SAMPLE, url="http://x", model="m")
+
+        self.assertEqual(mapping, {
+            "doSomething": "apply_effect",
+            "my_class": "SimState",
+            "changeMood": "set_mood",
+        })
+        self.assertIn("class SimState:", new_source)
+        self.assertIn("def set_mood(self, newMood):", new_source)
+        self.assertIn("def apply_effect(my_arg):", new_source)
+        self.assertIn("item = SimState()", new_source)
+        self.assertIn("item.set_mood(my_arg)", new_source)
+        self.assertIn("return helper(my_arg)", new_source)
+        self.assertIn("def helper(value):", new_source)
+        self.assertNotIn("doSomething", new_source)
+        self.assertNotIn("changeMood", new_source)
+        compile(new_source, "sample.py", "exec")
+
+    def test_rename_source_with_ai_without_changes(self):
+        with mock.patch.object(ai_naming, "_ollama_chat", return_value="{}"):
+            new_source, mapping = ai_naming.rename_source_with_ai(SAMPLE)
+        self.assertEqual(new_source, SAMPLE)
+        self.assertEqual(mapping, {})
+
+    def test_rename_source_with_ai_propagates_errors(self):
+        with mock.patch.object(ai_naming, "_ollama_chat", side_effect=ai_naming.AiNamingError("brak serwera")):
+            with self.assertRaises(ai_naming.AiNamingError):
+                ai_naming.rename_source_with_ai(SAMPLE)
+
+    def test_rename_source_with_ai_ignores_broken_suggestions(self):
+        with mock.patch.object(ai_naming, "_ollama_chat", return_value='{"doSomething": "apply_effect", "helper": "apply_effect"}'):
+            new_source, mapping = ai_naming.rename_source_with_ai(SAMPLE)
+        self.assertEqual(list(mapping.values()), ["apply_effect"])
+        compile(new_source, "sample.py", "exec")
+
+    def test_apply_mapping_public_helper(self):
+        renamed = naming.apply_mapping(SAMPLE, {"doSomething": "apply_effect", "__init__": "setup"})
+        self.assertIn("def apply_effect(my_arg):", renamed)
+        self.assertIn("def __init__(self):", renamed)
+
+
+if __name__ == "__main__":
+    unittest.main()

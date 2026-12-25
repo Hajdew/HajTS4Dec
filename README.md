@@ -31,6 +31,30 @@ python naming.py path/to/file.py snake_case
 python naming.py path/to/file.py camelCase
 ```
 
+### AI naming (optional, local Ollama)
+
+In the **AI naming (Ollama)** box you can turn on automatic naming of
+functions, methods and classes by a local model. It uses
+[Ollama](https://ollama.com/) at `http://127.0.0.1:11434` (editable in the
+GUI, env vars `HAJTS4DEC_OLLAMA_URL` / `HAJTS4DEC_OLLAMA_MODEL`, default model
+`qwen2.5-coder:7b`). No extra Python packages are needed.
+
+```bash
+ollama pull qwen2.5-coder:7b
+ollama serve
+```
+
+When the checkbox is on, after decompilation every file is sent to the model
+with the list of its `def`/`class` names. The model replies with a JSON
+mapping `old name -> new descriptive name` (a single request, no per-name
+questions). The result is applied automatically, but always validated first:
+names must be valid identifiers (not keywords, not dunder names), functions
+and methods are converted to `snake_case`, classes to `PascalCase`, names
+colliding with existing identifiers are skipped and the final code must pass
+`ast.parse`. If Ollama is not running or returns something unusable, the file
+stays as produced by the convention step and the error is logged. The checkbox
+is pre-selected when Ollama is detected at startup.
+
 ### Requirements
 - Python 3.x
 - Install dependencies via `pip install uncompyle6 decompyle3 tqdm` or `pip install -r requirements.txt` when cloned repo
@@ -38,6 +62,7 @@ python naming.py path/to/file.py camelCase
 ### Features
 - Decompiles `.pyc` files using `uncompyle6` with a fallback to `decompyle3`.
 - Automatic naming of functions, methods and classes according to the chosen convention (`naming.py`).
+- Optional AI naming through a local Ollama model (`ai_naming.py`) – applied automatically, validated with `ast.parse`.
 - Logs errors and `.pyc` file metadata.
 - Graphical User Interface for selecting `.ts4script` files.
  
