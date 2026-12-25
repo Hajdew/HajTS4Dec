@@ -1,4 +1,6 @@
+import json
 import os
+import re
 import sys
 import unittest
 from unittest import mock
@@ -211,6 +213,75 @@ class AiNamingTestCase(unittest.TestCase):
         self.assertEqual(ai_naming.sanitize_suggestions("def func_1(var_1, sim_info):\n    return var_1\n", {"var_1": "sim_info"}), {"var_1": "sim_info_2"})
         # Poprawna propozycja przechodzi.
         self.assertEqual(ai_naming.sanitize_suggestions(source, {"var_1": "sim_info"}), {"var_1": "sim_info"})
+
+    def test_large_file_is_split_into_chunks_and_merged(self):
+        source = "\n".join(
+            "def func_%d(var_%d):\n    var_%d = var_%d + 1\n    return var_%d\n" % (i, i, 100 + i, i, 100 + i)
+            for i in range(40))
+        prompts = []
+
+        def fake_chat(url, model, prompt, timeout=0):
+            prompts.append(prompt)
+            pre = prompt.split("Source code:")[0]
+            found = set(re.findall(r"\b(?:func|var)_\d+\b", pre))
+            result = {}
+            for name in found:
+                if name.startswith("func_"):
+                    result[name] = "handler_" + name[5:]
+                elif name.startswith("var_"):
+                    result[name] = "value_" + name[4:]
+            return json.dumps(result)
+
+        with mock.patch.object(ai_naming, "CHUNK_MAX_CHARS", 700), \
+                mock.patch.object(ai_naming, "_ollama_chat", side_effect=fake_chat):
+            new_source, mapping = ai_naming.rename_source_with_ai(source)
+
+        self.assertGreater(len(prompts), 3)
+        # Każdy prompt mieści się w budżecie znaków (plus nagłówek listy nazw).
+        self.assertTrue(all(len(p.split("Source code:")[-1]) < 900 for p in prompts))
+        self.assertEqual(len(mapping), 120)  # 40 funkcji + 80 zmiennych-placeholderów
+        self.assertIn("def handler_0(value_0):", new_source)
+        self.assertIn("value_100 = value_0 + 1", new_source)
+        self.assertNotIn("func_0", new_source)
+        compile(new_source, "big.py", "exec")
+
+    def test_large_class_split_repeats_header(self):
+        methods = "\n".join("    def method_%d(self):\n        return %d\n" % (i, i) for i in range(30))
+        source = "class BigClass:\n" + methods
+        prompts = []
+
+        def fake_chat(url, model, prompt, timeout=0):
+            prompts.append(prompt)
+            return '{"BigClass": "RenamedClass"}'
+
+        with mock.patch.object(ai_naming, "CHUNK_MAX_CHARS", 500), \
+                mock.patch.object(ai_naming, "_ollama_chat", side_effect=fake_chat):
+            new_source, mapping = ai_naming.rename_source_with_ai(source)
+
+        self.assertGreater(len(prompts), 2)
+        self.assertTrue(all("class BigClass:" in p for p in prompts))
+        self.assertEqual(mapping, {"BigClass": "RenamedClass"})
+        self.assertIn("class RenamedClass:", new_source)
+
+    def test_chunk_error_does_not_discard_other_chunks(self):
+        source = "\n".join(
+            "def func_%d(var_%d):\n    return var_%d\n" % (i, i, i) for i in range(20))
+        calls = {"n": 0}
+
+        def fake_chat(url, model, prompt, timeout=0):
+            calls["n"] += 1
+            if calls["n"] == 1:
+                raise ai_naming.AiNamingError("chwilowy blad")
+            names = set(re.findall(r"func_\d+", prompt.split("Source code:")[0]))
+            return json.dumps({name: "renamed_" + name for name in names})
+
+        with mock.patch.object(ai_naming, "CHUNK_MAX_CHARS", 300), \
+                mock.patch.object(ai_naming, "_ollama_chat", side_effect=fake_chat):
+            suggestions = ai_naming.request_suggestions(source)
+
+        self.assertGreater(calls["n"], 2)
+        self.assertIn("func_19", suggestions)
+        self.assertNotIn("func_0", suggestions)
 
     def test_apply_mapping_public_helper(self):
         renamed = naming.apply_mapping(SAMPLE, {"doSomething": "apply_effect", "__init__": "setup"})

@@ -170,7 +170,8 @@ def start_decompiling():
             for file_info in all_pyc_files
         }
 
-        for future in tqdm(as_completed(futures), total=len(futures), desc="Decompiling files", unit="file"):
+        for done_count, future in enumerate(tqdm(as_completed(futures), total=len(futures), desc="Decompiling files", unit="file"), 1):
+            progress_label.config(text=f"Decompiling: {done_count}/{len(futures)}")
             try:
                 result = future.result()
             except Exception as e:
@@ -178,7 +179,7 @@ def start_decompiling():
                 result = f"Decompilation failed: {e}"
                 logging.error(result)
                 logging.error(traceback.format_exc())
-            console_text.insert('1.0', result + " \n")
+            console_text.insert('1.0', f"[Decompile {done_count}/{len(futures)}] " + result + " \n")
             root.update()
     
     console_text.insert('1.0', 'Copy not .pyc files \n')
@@ -191,22 +192,31 @@ def start_decompiling():
             for file_info in another_files
         }
 
-        for future in tqdm(as_completed(futures), total=len(futures), desc="Copy files", unit="file"):
+        for done_count, future in enumerate(tqdm(as_completed(futures), total=len(futures), desc="Copy files", unit="file"), 1):
             result = future.result()
-            # print(result)
-            console_text.insert('1.0',future.result()+ " \n")
+            console_text.insert('1.0', f"[Copy {done_count}/{len(futures)}] " + result + " \n")
             root.update()
     
     # Step 3.6: Optional AI naming of functions, methods and classes with local Ollama
+    ai_summary = ""
     if ai_naming_var.get():
         ai_url = ai_url_var.get().strip() or ai_naming.DEFAULT_URL
         ai_model = ai_model_var.get().strip() or ai_naming.DEFAULT_MODEL
-        console_text.insert('1.0', f'AI naming (Ollama: {ai_model}) \n')
-        root.update()
+        ai_targets = []
         for pyc_root, pyc_file in all_pyc_files:
             output_py = os.path.join(output_dir, os.path.relpath(pyc_root, temp_dir), f'{pyc_file[:-4]}.py')
-            if not os.path.exists(output_py):
-                continue
+            if os.path.exists(output_py):
+                ai_targets.append(output_py)
+        ai_total = len(ai_targets)
+        ai_changed = 0
+        ai_skipped = 0
+        ai_failed = 0
+        progress_label.config(text=f"AI naming (Ollama: {ai_model}): 0/{ai_total}")
+        console_text.insert('1.0', f'AI naming (Ollama: {ai_model}): {ai_total} plików \n')
+        root.update()
+        for ai_index, output_py in enumerate(ai_targets, 1):
+            prefix = f"[AI {ai_index}/{ai_total}] "
+            progress_label.config(text=f"AI naming (Ollama: {ai_model}): {ai_index}/{ai_total}")
             try:
                 with open(output_py, 'r', encoding='utf-8') as f:
                     source = f.read()
@@ -214,16 +224,30 @@ def start_decompiling():
                 if ai_mapping:
                     with open(output_py, 'w', encoding='utf-8') as f:
                         f.write(new_source)
-                    ai_message = f"AI names: {output_py} ({len(ai_mapping)}): " + ", ".join(
+                    ai_changed += 1
+                    ai_message = prefix + f"AI names: {output_py} ({len(ai_mapping)}): " + ", ".join(
                         f"{old} -> {new}" for old, new in sorted(ai_mapping.items()))
                 else:
-                    ai_message = f"AI names: {output_py} (bez zmian)"
+                    ai_message = prefix + f"AI names: {output_py} (bez zmian)"
+            except ai_naming.AiNamingError as e:
+                if "błąd składni" in str(e):
+                    ai_skipped += 1
+                    ai_message = prefix + f"AI pominięte (uszkodzony plik): {output_py}"
+                else:
+                    ai_failed += 1
+                    ai_message = prefix + f"AI naming failed for {output_py}: {e}"
+                    logging.error(ai_message)
             except Exception as e:
-                ai_message = f"AI naming failed for {output_py}: {e}"
+                ai_failed += 1
+                ai_message = prefix + f"AI naming failed for {output_py}: {e}"
                 logging.error(ai_message)
                 logging.error(traceback.format_exc())
             console_text.insert('1.0', ai_message + " \n")
             root.update()
+        ai_summary = f"AI: {ai_total} plików, zmienione: {ai_changed}, pominięte: {ai_skipped}, błędy: {ai_failed}"
+        console_text.insert('1.0', ai_summary + " \n")
+        progress_label.config(text=ai_summary)
+        root.update()
 
     # Step 4: Clean up the temporary directory  
     console_text.insert('1.0',"cleaning \n")
@@ -235,7 +259,10 @@ def start_decompiling():
     root.update()
 
     
-    progress_label.config(text=f"Decompiled files saved to {output_dir}")
+    final_text = f"Decompiled files saved to {output_dir}"
+    if ai_summary:
+        final_text += f" | {ai_summary}"
+    progress_label.config(text=final_text)
     messagebox.showinfo("Complete", f"Decompiled files saved to {output_dir}")
 
 

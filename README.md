@@ -80,6 +80,20 @@ returns something unusable, the file stays as produced by the convention step
 and the error is logged. The checkbox is pre-selected when Ollama is detected
 at startup.
 
+Large files are not skipped: if the source is longer than `CHUNK_MAX_CHARS`
+(default 14000 characters, env `HAJTS4DEC_OLLAMA_CHUNK_CHARS`), it is split
+into chunks along top-level definitions/statements (big classes and functions
+are split at statement boundaries and every chunk repeats the `class X:` /
+`def f(...):` header, so the model keeps context). The model is asked about
+each chunk separately and the proposals are merged; a failed chunk does not
+discard the others. Broken files (syntax errors from the decompiler) are
+skipped before any request is made.
+
+The GUI console shows progress counters (`[Decompile i/N]`, `[Copy i/N]`,
+`[AI i/N] file`) and the status label under the buttons shows the current
+step; after the AI pass a summary line reports how many files were changed,
+skipped or failed.
+
 ### Requirements
 - Python 3.x
 - Install dependencies via `pip install uncompyle6 decompyle3 tqdm` or `pip install -r requirements.txt` when cloned repo

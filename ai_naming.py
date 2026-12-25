@@ -36,6 +36,9 @@ DEFAULT_TIMEOUT = 300
 # so the context is raised explicitly and grown with the prompt size.
 DEFAULT_NUM_CTX = int(os.environ.get("HAJTS4DEC_OLLAMA_NUM_CTX", "16384"))
 MAX_NUM_CTX = 32768
+# Pliki większe niż to są dzielone na fragmenty (po granicach definicji/instrukcji)
+# i model jest pytany o każdy fragment osobno.
+CHUNK_MAX_CHARS = int(os.environ.get("HAJTS4DEC_OLLAMA_CHUNK_CHARS", "14000"))
 
 SYSTEM_PROMPT = (
     "You are a Python refactoring assistant for decompiled game mod code. "
@@ -198,14 +201,136 @@ def parse_suggestions(content):
     return {str(key): str(value) for key, value in data.items() if isinstance(value, str)}
 
 
+def _node_start_line(node):
+    start = getattr(node, "lineno", 1)
+    for decorator in getattr(node, "decorator_list", None) or []:
+        start = min(start, decorator.lineno)
+    return start
+
+
+def _lines_to_text(lines, start, end):
+    """Zwraca linie od `start` do `end` (1-based, włącznie)."""
+    return "".join(lines[start - 1:end])
+
+
+def _split_text_by_lines(text, budget):
+    """Awaryjny podział tekstu na kawałki po liniach, gdy pojedyncza instrukcja jest za duża."""
+    parts, current, size = [], [], 0
+    for line in text.splitlines(keepends=True):
+        if current and size + len(line) > budget:
+            parts.append("".join(current))
+            current, size = [], 0
+        current.append(line)
+        size += len(line)
+    if current:
+        parts.append("".join(current))
+    return parts
+
+
+def _split_node(node, lines, budget):
+    """Dzieli węzeł najwyższego poziomu na fragmenty mieszczące się w budżecie znaków.
+
+    Duże klasy/funkcje są dzielone po granicach instrukcji ciała z powtórzonym
+    nagłówkiem (``class X:`` / ``def f(...):``), żeby model widział kontekst.
+    """
+    start = _node_start_line(node)
+    text = _lines_to_text(lines, start, node.end_lineno)
+    if len(text) <= budget:
+        return [text]
+    body = getattr(node, "body", None)
+    if isinstance(node, (ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)) and body:
+        header_end = _node_start_line(body[0]) - 1
+        header = _lines_to_text(lines, start, header_end)
+        available = budget - len(header)
+        if available <= 50:
+            return _split_text_by_lines(text, budget)
+        pieces, current, current_size = [], [header], len(header)
+        for stmt in body:
+            stmt_text = _lines_to_text(lines, _node_start_line(stmt), stmt.end_lineno)
+            parts = [stmt_text] if len(stmt_text) <= available else _split_text_by_lines(stmt_text, available)
+            for part in parts:
+                if current_size + len(part) > budget and len(current) > 1:
+                    pieces.append("".join(current))
+                    current, current_size = [header], len(header)
+                current.append(part)
+                current_size += len(part)
+        if len(current) > 1:
+            pieces.append("".join(current))
+        return pieces or _split_text_by_lines(text, budget)
+    return _split_text_by_lines(text, budget)
+
+
+def _split_source_chunks(source, tree, max_chars=None):
+    """Dzieli plik na fragmenty (po granicach definicji/instrukcji) o zadanej długości."""
+    max_chars = max_chars or CHUNK_MAX_CHARS
+    if len(source) <= max_chars:
+        return [source]
+    lines = source.splitlines(keepends=True)
+    chunks, current, current_size = [], [], 0
+    for node in tree.body:
+        for part in _split_node(node, lines, max_chars):
+            if current_size + len(part) > max_chars and current:
+                chunks.append("".join(current))
+                current, current_size = [], 0
+            current.append(part)
+            current_size += len(part)
+    if current:
+        chunks.append("".join(current))
+    if not chunks:
+        return [source]
+    # Nagłówek pliku (komentarze/importy przed pierwszą definicją) dołączamy do pierwszego fragmentu.
+    head = "".join(lines[:_node_start_line(tree.body[0]) - 1]) if tree.body else ""
+    if head:
+        chunks[0] = head + chunks[0]
+    return chunks
+
+
+def _names_in_text(names, text):
+    """Zwraca podzbiór nazw występujących w danym fragmencie tekstu."""
+    return {name for name in names if re.search(r"(?<![A-Za-z0-9_])" + re.escape(name) + r"(?![A-Za-z0-9_])", text)}
+
+
+def _request_chunked(source, tree, functions, classes, placeholders, url, model, timeout):
+    """Dla dużych plików: pyta model o każdy fragment osobno i scala propozycje."""
+    chunks = _split_source_chunks(source, tree)
+    merged = {}
+    errors = []
+    for index, chunk in enumerate(chunks, 1):
+        chunk_functions = _names_in_text(functions, chunk)
+        chunk_classes = _names_in_text(classes, chunk)
+        chunk_placeholders = _names_in_text(placeholders, chunk)
+        prompt = _build_prompt(chunk, chunk_functions, chunk_classes, chunk_placeholders)
+        if prompt is None:
+            continue
+        try:
+            content = _ollama_chat(url or DEFAULT_URL, model or DEFAULT_MODEL, prompt, timeout=timeout)
+            part = parse_suggestions(content)
+        except AiNamingError as e:
+            errors.append("fragment %d/%d: %s" % (index, len(chunks), e))
+            continue
+        for old, new in part.items():
+            merged.setdefault(old, new)
+    if errors and not merged and len(errors) == len(chunks):
+        raise AiNamingError("Nie udało się nazwać dużego pliku (%d fragmentów): %s" % (len(chunks), errors[0]))
+    return merged
+
+
 def request_suggestions(source, url=None, model=None, timeout=DEFAULT_TIMEOUT):
-    """Pyta model Ollama o nowe nazwy dla definicji z kodu źródłowego."""
+    """Pyta model Ollama o nowe nazwy dla definicji z kodu źródłowego.
+
+    Duże pliki (> ``CHUNK_MAX_CHARS``) są dzielone na fragmenty i model jest
+    pytany o każdy z nich osobno; propozycje są scalane.
+    """
+    source = source.lstrip("\ufeff")
     try:
         tree = ast.parse(source)
     except SyntaxError as e:
         raise AiNamingError("Kod źródłowy ma błąd składni: %s" % e)
     functions, classes = _definition_names(tree)
     placeholders = _placeholder_names(tree)
+    if len(source) > CHUNK_MAX_CHARS:
+        return _request_chunked(source, tree, functions, classes, placeholders,
+                                url or DEFAULT_URL, model or DEFAULT_MODEL, timeout)
     prompt = _build_prompt(source, functions, classes, placeholders)
     if prompt is None:
         return {}
