@@ -1,0 +1,185 @@
+"""Automatyczne nazywanie funkcji, metod i klas zgodnie z konwencją.
+
+Po dekompilacji pliku .pyc nazwy definicji są sprowadzane do wybranej
+konwencji, a wszystkie ich użycia w pliku (wywołania, atrybuty, referencje)
+są podmieniane razem z nimi:
+
+- ``snake_case`` (PEP 8) – funkcje i metody: ``snake_case``, klasy: ``PascalCase``,
+- ``camelCase`` – funkcje i metody: ``camelCase``, klasy: ``PascalCase``.
+
+Nazwy specjalne (``__init__``, ``__name__`` itp.) oraz nazwy już zgodne
+z konwencją nie są zmieniane. W razie kolizji nazw zmiana jest pomijana.
+"""
+
+import ast
+import io
+import keyword
+import re
+import sys
+import tokenize
+
+SNAKE_CASE = "snake_case"
+CAMEL_CASE = "camelCase"
+CONVENTIONS = (SNAKE_CASE, CAMEL_CASE)
+
+_WORDS_RE = re.compile(r"[A-Z]+(?=[A-Z][a-z]|[0-9]|$)|[A-Z]?[a-z]+|[0-9]+")
+_PASCAL_RE = re.compile(r"^_*[A-Z][A-Za-z0-9]*$")
+
+
+def _split_name(name):
+    """Dzieli nazwę na (wiodące podkreślenia, słowa, końcowe podkreślenia)."""
+    stripped = name.strip("_")
+    leading = len(name) - len(name.lstrip("_"))
+    trailing = len(name) - len(name.rstrip("_"))
+    return "_" * leading, _WORDS_RE.findall(stripped), "_" * trailing
+
+
+def to_snake_case(name):
+    """Zamienia nazwę na snake_case, zachowując podkreślenia na brzegach."""
+    lead, words, trail = _split_name(name)
+    if not words:
+        return name
+    return lead + "_".join(word.lower() for word in words) + trail
+
+
+def to_camel_case(name):
+    """Zamienia nazwę na camelCase, zachowując podkreślenia na brzegach."""
+    lead, words, trail = _split_name(name)
+    if not words:
+        return name
+    words = [word.lower() for word in words]
+    return lead + words[0] + "".join(word.capitalize() for word in words[1:]) + trail
+
+
+def to_pascal_case(name):
+    """Zamienia nazwę klasy na PascalCase (już poprawnych nazw nie rusza)."""
+    if _PASCAL_RE.match(name):
+        return name
+    lead, words, trail = _split_name(name)
+    if not words:
+        return name
+    return lead + "".join(word.capitalize() for word in words) + trail
+
+
+def function_name(name, convention):
+    """Zwraca nazwę funkcji/metody w wybranej konwencji (lub oryginał)."""
+    if name.startswith("__") and name.endswith("__"):
+        return name
+    if convention == SNAKE_CASE:
+        return to_snake_case(name)
+    if convention == CAMEL_CASE:
+        return to_camel_case(name)
+    raise ValueError("Nieznana konwencja: %r" % (convention,))
+
+
+def class_name(name, convention):
+    """Zwraca nazwę klasy w PascalCase (lub oryginał dla złej konwencji)."""
+    if convention not in CONVENTIONS:
+        raise ValueError("Nieznana konwencja: %r" % (convention,))
+    if name.startswith("__") and name.endswith("__"):
+        return name
+    return to_pascal_case(name)
+
+
+def _collect_definitions(tree):
+    """Zwraca (nazwy funkcji/metod, nazwy klas) znalezione w AST."""
+    functions = set()
+    classes = set()
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            functions.add(node.name)
+        elif isinstance(node, ast.ClassDef):
+            classes.add(node.name)
+    return functions, classes
+
+
+def _collect_identifiers(tree):
+    """Wszystkie nazwy (poza definicjami) występujące w kodzie."""
+    names = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Name):
+            names.add(node.id)
+        elif isinstance(node, ast.Attribute):
+            names.add(node.attr)
+        elif isinstance(node, ast.arg):
+            names.add(node.arg)
+        elif isinstance(node, ast.alias):
+            names.add(node.asname or node.name.split(".")[-1])
+        elif isinstance(node, ast.keyword) and node.arg:
+            names.add(node.arg)
+    return names
+
+
+def build_rename_map(tree, convention):
+    """Buduje mapowanie stara nazwa -> nowa nazwa dla całego pliku.
+
+    Kolizje z istniejącymi nazwami (spoza mapowania) oraz z nazwami
+    słów kluczowych są pomijane, żeby nie zepsuć kodu.
+    """
+    functions, classes = _collect_definitions(tree)
+    candidates = {}
+    for name in functions:
+        candidates[name] = function_name(name, convention)
+    for name in classes:
+        if name not in candidates:
+            candidates[name] = class_name(name, convention)
+
+    # Każda nazwa już obecna w kodzie blokuje zajęcie jej przez nową nazwę.
+    taken = _collect_identifiers(tree) | functions | classes
+    mapping = {}
+    for old in sorted(candidates):
+        new = candidates[old]
+        if not new or new == old or new in keyword.kwlist:
+            continue
+        if new in taken:
+            continue
+        mapping[old] = new
+        taken.add(new)
+    return mapping
+
+
+def _apply_renames(source, mapping):
+    """Podmienia tokeny NAME wg mapowania, nie ruszając formatowania."""
+    lines = source.splitlines(keepends=True)
+    edits = []
+    readline = io.StringIO(source).readline
+    for tok in tokenize.generate_tokens(readline):
+        if tok.type == tokenize.NAME and tok.string in mapping:
+            edits.append((tok.start, tok.end, mapping[tok.string]))
+    for (start_row, start_col), (end_row, end_col), new_name in sorted(edits, reverse=True):
+        if start_row != end_row:
+            continue
+        line = lines[start_row - 1]
+        lines[start_row - 1] = line[:start_col] + new_name + line[end_col:]
+    return "".join(lines)
+
+
+def rename_source(source, convention):
+    """Zwraca kod źródłowy z nazwami funkcji/metod/klas wg konwencji."""
+    if convention not in CONVENTIONS:
+        raise ValueError("Nieznana konwencja: %r" % (convention,))
+    tree = ast.parse(source)
+    mapping = build_rename_map(tree, convention)
+    if not mapping:
+        return source
+    return _apply_renames(source, mapping)
+
+
+def main(argv=None):
+    """Użycie z linii poleceń: python naming.py plik.py [snake_case|camelCase]"""
+    args = list(sys.argv[1:] if argv is None else argv)
+    if not args:
+        print(__doc__)
+        print("Użycie: python naming.py plik.py [snake_case|camelCase]")
+        return 1
+    path = args[0]
+    convention = args[1] if len(args) > 1 else SNAKE_CASE
+    with open(path, "r", encoding="utf-8") as f:
+        source = f.read()
+    with open(path, "w", encoding="utf-8") as f:
+        f.write(rename_source(source, convention))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

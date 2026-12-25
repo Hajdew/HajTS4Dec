@@ -11,8 +11,25 @@ You can use it if you found bug and want to fix it or just you are curious what 
 
 ## Usage
 1. Run the script and select a `.ts4script` file via the GUI.
-2. Click "Start Decompiling" to decompile the `.pyc` files.
-3. The results will be saved to `./modfile_decompiled/` and the process will be logged.
+2. Choose a **Naming convention** for functions, methods and classes:
+   - **snake_case (PEP 8)** (default, recommended) – functions and methods in `snake_case`, classes in `PascalCase`,
+   - **camelCase** – functions and methods in `camelCase`, classes in `PascalCase`,
+   - **Bez zmian** – leave the original names from the bytecode untouched.
+3. Click "Start Decompiling" to decompile the `.pyc` files.
+4. The results will be saved to `./modfile_decompiled/` and the process will be logged.
+
+The convention is applied automatically to every decompiled file: names of
+`def`/`class` definitions and all their usages in the file (calls, attributes,
+references) are renamed together. Special names (`__init__`, `__name__`, …)
+and names that already match the convention are left unchanged; if the new
+name would collide with an existing name, that rename is skipped.
+
+You can also run the renaming on a single file from the command line:
+
+```bash
+python naming.py path/to/file.py snake_case
+python naming.py path/to/file.py camelCase
+```
 
 ### Requirements
 - Python 3.x
@@ -20,6 +37,7 @@ You can use it if you found bug and want to fix it or just you are curious what 
 
 ### Features
 - Decompiles `.pyc` files using `uncompyle6` with a fallback to `decompyle3`.
+- Automatic naming of functions, methods and classes according to the chosen convention (`naming.py`).
 - Logs errors and `.pyc` file metadata.
 - Graphical User Interface for selecting `.ts4script` files.
  
@@ -30,7 +48,7 @@ Instructions on how to install and set up the project locally.
 
 ```bash
 # Clone the repository
-git clone git clone https://github.com/hajdew/HajTS4Dec
+git clone https://github.com/hajdew/HajTS4Dec
 
 # Change into the project directory
 cd HajTS4Dec

@@ -8,11 +8,12 @@ import traceback
 import decompyle3
 import multiprocessing
 from concurrent.futures import ProcessPoolExecutor, as_completed
-from tkinter import Tk, Label, Button, filedialog, messagebox, Frame, Text, StringVar
+from tkinter import Tk, Label, Button, filedialog, messagebox, Frame, Text, StringVar, ttk
 from tkinter.font import Font
 from datetime import datetime
 from io import StringIO
 from tqdm import tqdm
+import naming
 
 
 # Set up logging for errors
@@ -28,7 +29,21 @@ def get_pyc_info(file_path):
         timestamp = current_datetime.strftime("%Y-%m-%d %H:%M:%S.%f")[:-3]
     return magic, timestamp
 
-def decompile_pyc(file_info, temp_dir, output_dir):
+def write_decompiled_output(decompiled_file_path, source, convention=None):
+    """Zapisuje zdekompilowany kod, opcjonalnie normalizując nazwy definicji."""
+    if convention in naming.CONVENTIONS:
+        try:
+            source = naming.rename_source(source, convention)
+        except Exception as e:
+            error_message = f"Failed to rename definitions in {decompiled_file_path}: {str(e)}"
+            logging.error(error_message)
+            logging.error(traceback.format_exc())
+            print(error_message)
+    with open(decompiled_file_path, 'w') as f:
+        f.write(source)
+
+
+def decompile_pyc(file_info, temp_dir, output_dir, convention=None):
     root, file = file_info
     bytecode_file = os.path.join(root, file)
 
@@ -41,10 +56,9 @@ def decompile_pyc(file_info, temp_dir, output_dir):
     decompiled_file_path = os.path.join(target_dir, f'{file[:-4]}.py')
 
     try:
-        with open(decompiled_file_path, 'w') as f:
-            string_io = StringIO()
-            uncompyle6.decompile_file(bytecode_file, string_io)
-            f.write(string_io.getvalue())
+        string_io = StringIO()
+        uncompyle6.decompile_file(bytecode_file, string_io)
+        write_decompiled_output(decompiled_file_path, string_io.getvalue(), convention)
         return f"{decompiled_file_path} decompiled successfully."
     except uncompyle6.semantics.pysource.SourceWalkerError as e:
         error_message = f"Failed to decompile with uncompyle6 {bytecode_file}: {str(e)}"
@@ -57,12 +71,13 @@ def decompile_pyc(file_info, temp_dir, output_dir):
 
         # Attempt decompilation with decompyle3
         try:
-            with open(decompiled_file_path, 'w') as f:
-                decompyle3.decompile_file(bytecode_file, f)
-                logging.error(f"{decompiled_file_path} decompiled successfully with decompyle3.")
-                # Get and log .pyc file info
-                magic, timestamp = get_pyc_info(bytecode_file)
-                logging.error(f"Magic: {magic}, Timestamp: {timestamp}")
+            string_io = StringIO()
+            decompyle3.decompile_file(bytecode_file, string_io)
+            write_decompiled_output(decompiled_file_path, string_io.getvalue(), convention)
+            logging.error(f"{decompiled_file_path} decompiled successfully with decompyle3.")
+            # Get and log .pyc file info
+            magic, timestamp = get_pyc_info(bytecode_file)
+            logging.error(f"Magic: {magic}, Timestamp: {timestamp}")
             return f"{decompiled_file_path} decompiled successfully with decompyle3."
 
         except Exception as e:
@@ -105,12 +120,13 @@ def start_decompiling():
 
     output_dir = './modfile_decompiled/'
     temp_dir = './temp_extract/'
+    convention = NAMING_OPTIONS[naming_combo.current()][1]
 
     # Make sure the output directory exists
     os.makedirs(output_dir, exist_ok=True)
 
 
-    console_text.insert('1.0', 'Unzip ts3script \n')
+    console_text.insert('1.0', 'Unzip ts4script \n')
     root.update()
 
 
@@ -132,7 +148,7 @@ def start_decompiling():
             else:
                 another_files.append((roots, file))
     
-    console_text.insert('1.0', 'Decompyle files \n')
+    console_text.insert('1.0', 'Decompile files \n')
     root.update()
 
     print("init multicore")
@@ -140,7 +156,7 @@ def start_decompiling():
     # Step 3: Use ProcessPoolExecutor to decompile in parallel
     with ProcessPoolExecutor() as executor:
         futures = {
-            executor.submit(decompile_pyc, file_info, temp_dir, output_dir): file_info
+            executor.submit(decompile_pyc, file_info, temp_dir, output_dir, convention): file_info
             for file_info in all_pyc_files
         }
 
@@ -212,6 +228,19 @@ if __name__ == '__main__':
 
     Selected_file = Label(root, text="Selected:",font=text_font,padx=10)
     Selected_file.pack()
+
+    # Naming convention for functions, methods and classes in decompiled code
+    NAMING_OPTIONS = (
+        ("Bez zmian", None),
+        ("snake_case (PEP 8)", naming.SNAKE_CASE),
+        ("camelCase", naming.CAMEL_CASE),
+    )
+    naming_label = Label(root, text="Naming convention:",font=text_font)
+    naming_label.pack(pady=(10, 0))
+    naming_combo = ttk.Combobox(root, state="readonly", font=text_font,
+                                values=[label for label, _ in NAMING_OPTIONS])
+    naming_combo.current(1)
+    naming_combo.pack()
 
     decompile_button = Button(root, text="Start Decompiling", command=start_decompiling,font=text_font)
     decompile_button.pack(pady=20)
