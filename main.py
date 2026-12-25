@@ -61,7 +61,9 @@ def decompile_pyc(file_info, temp_dir, output_dir, convention=None):
         uncompyle6.decompile_file(bytecode_file, string_io)
         write_decompiled_output(decompiled_file_path, string_io.getvalue(), convention)
         return f"{decompiled_file_path} decompiled successfully."
-    except uncompyle6.semantics.pysource.SourceWalkerError as e:
+    except Exception as e:
+        # uncompyle6 may fail with SourceWalkerError, ParserError and others on real mods;
+        # any failure should fall back to decompyle3 instead of crashing the whole run.
         error_message = f"Failed to decompile with uncompyle6 {bytecode_file}: {str(e)}"
         logging.error(error_message)  # Log the error to the file
         print(error_message)
@@ -162,9 +164,14 @@ def start_decompiling():
         }
 
         for future in tqdm(as_completed(futures), total=len(futures), desc="Decompiling files", unit="file"):
-            result = future.result()
-            # print(result)
-            console_text.insert('1.0',future.result()+ " \n")
+            try:
+                result = future.result()
+            except Exception as e:
+                # One broken .pyc must not stop the whole mod from being processed
+                result = f"Decompilation failed: {e}"
+                logging.error(result)
+                logging.error(traceback.format_exc())
+            console_text.insert('1.0', result + " \n")
             root.update()
     
     console_text.insert('1.0', 'Copy not .pyc files \n')
@@ -231,7 +238,8 @@ def select_file():
     if file_path:
         input_file.set(file_path)
         print(file_path)
-        Selected_file.config(text=f"Selected: {file_path}").pack()
+        # config() returns None, so the label must not be chained with .pack(); it is already packed.
+        Selected_file.config(text=f"Selected: {file_path}")
 
 
 if __name__ == '__main__':
