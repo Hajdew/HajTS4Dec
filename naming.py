@@ -158,6 +158,8 @@ def rename_source(source, convention):
     """Zwraca kod źródłowy z nazwami funkcji/metod/klas wg konwencji."""
     if convention not in CONVENTIONS:
         raise ValueError("Nieznana konwencja: %r" % (convention,))
+    if source.startswith("\ufeff"):
+        source = source[1:]
     tree = ast.parse(source)
     mapping = build_rename_map(tree, convention)
     if not mapping:
@@ -174,7 +176,7 @@ def main(argv=None):
         return 1
     path = args[0]
     convention = args[1] if len(args) > 1 else SNAKE_CASE
-    with open(path, "r", encoding="utf-8") as f:
+    with open(path, "r", encoding="utf-8-sig") as f:
         source = f.read()
     with open(path, "w", encoding="utf-8") as f:
         f.write(rename_source(source, convention))

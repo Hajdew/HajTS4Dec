@@ -39,7 +39,7 @@ def write_decompiled_output(decompiled_file_path, source, convention=None):
             logging.error(error_message)
             logging.error(traceback.format_exc())
             print(error_message)
-    with open(decompiled_file_path, 'w') as f:
+    with open(decompiled_file_path, 'w', encoding='utf-8') as f:
         f.write(source)
 
 

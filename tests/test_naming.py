@@ -109,6 +109,11 @@ class NamingTestCase(unittest.TestCase):
         self.assertIn("def __my_helper(self):", result)
         self.assertIn("class Foo:", result)
 
+    def test_utf8_bom_is_ignored(self):
+        source = "\ufeffdef myFunc():\n    return 1\n"
+        result = naming.rename_source(source, naming.SNAKE_CASE)
+        self.assertEqual(result, "def my_func():\n    return 1\n")
+
     def test_unknown_convention(self):
         with self.assertRaises(ValueError):
             naming.rename_source("def x():\n    pass\n", "kebab-case")
