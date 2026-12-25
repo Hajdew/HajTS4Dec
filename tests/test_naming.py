@@ -33,6 +33,54 @@ def already_snake_case():
 '''
 
 
+class NonAsciiIdentifierTestCase(unittest.TestCase):
+    def test_obfuscated_names_are_replaced_by_kind(self):
+        source = (
+            "class صف:\n"
+            "    pass\n"
+            "\n"
+            "def دوال(س_ص):\n"
+            "    حر = س_ص.خاصية\n"
+            "    return حر, 'حر'\n"
+            "\n"
+            "ثابت = صف()\n"
+        )
+        result = naming.replace_non_ascii_identifiers(source)
+        self.assertIn("class cls_1:", result)
+        self.assertIn("def func_1(var_1):", result)
+        self.assertIn("var_2 = var_1.var_3", result)
+        self.assertIn("return var_2, 'حر'", result)  # literał tekstowy bez zmian
+        self.assertIn("var_4 = cls_1()", result)
+        self.assertTrue(result.isascii() or "حر" in result)
+        compile(result, "x.py", "exec")
+
+    def test_ascii_code_is_not_touched(self):
+        source = "def my_func(value):\n    return value + 1\n"
+        self.assertEqual(naming.replace_non_ascii_identifiers(source), source)
+
+    def test_name_collisions_are_avoided(self):
+        source = "var_1 = 5\ndef función(متغير):\n    return متغير + var_1\n"
+        result = naming.replace_non_ascii_identifiers(source)
+        self.assertIn("def func_1(var_2):", result)
+        self.assertIn("return var_2 + var_1", result)
+        compile(result, "x.py", "exec")
+
+    def test_same_obfuscated_name_renamed_consistently(self):
+        source = "def función():\n    return función\n\nx = función()\n"
+        result = naming.replace_non_ascii_identifiers(source)
+        self.assertEqual(result.count("func_1"), 3)
+        self.assertTrue(result.isascii())
+
+    def test_rename_source_also_replaces_non_ascii(self):
+        source = "def myMethod(س):\n    return س\n"
+        result = naming.rename_source(source, naming.SNAKE_CASE)
+        self.assertEqual(result, "def my_method(var_1):\n    return var_1\n")
+
+    def test_invalid_code_is_returned_unchanged(self):
+        source = "def función(:\n    pass\n"
+        self.assertEqual(naming.replace_non_ascii_identifiers(source), source)
+
+
 class NamingTestCase(unittest.TestCase):
     def test_to_snake_case(self):
         cases = {

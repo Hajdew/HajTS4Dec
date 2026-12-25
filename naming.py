@@ -176,17 +176,75 @@ def apply_mapping(source, mapping):
     return _apply_renames(source, safe)
 
 
+def replace_non_ascii_identifiers(source):
+    """Zamienia obfuskowane identyfikatory spoza ASCII na czytelne nazwy zastępcze.
+
+    Niektóre mody (np. MCCC) mają w bytecode nazwy funkcji, klas, zmiennych,
+    atrybutów i aliasów modułowych złożone z arabskich/nie-ASCII znaków.
+    Każdy taki identyfikator dostaje nazwę ``func_N`` (funkcja/metoda),
+    ``cls_N`` (klasa) albo ``var_N`` (zmienna/atrybut/alias), a wszystkie jego
+    wystąpienia w pliku są podmieniane spójnie. Nazwy już zajęte w pliku są
+    pomijane (numeracja idzie dalej). Literały tekstowe i komentarze zostają
+    bez zmian. Jeśli po podmianie kod się nie parsuje, zwracany jest oryginał.
+    """
+    if source.startswith("\ufeff"):
+        source = source[1:]
+    try:
+        tokens = list(tokenize.generate_tokens(io.StringIO(source).readline))
+    except (tokenize.TokenError, IndentationError):
+        return source
+    obfuscated = []
+    taken = set()
+    kinds = {}
+    prev = None
+    for tok in tokens:
+        if tok.type in (tokenize.NL, tokenize.NEWLINE, tokenize.INDENT, tokenize.DEDENT, tokenize.COMMENT, tokenize.ENCODING):
+            continue
+        if tok.type == tokenize.NAME:
+            taken.add(tok.string)
+            if not tok.string.isascii():
+                if tok.string not in kinds:
+                    kinds[tok.string] = "func" if prev == "def" else ("cls" if prev == "class" else "var")
+                if tok.string not in obfuscated:
+                    obfuscated.append(tok.string)
+            prev = tok.string
+        else:
+            prev = None
+    if not obfuscated:
+        return source
+    counters = {"func": 0, "cls": 0, "var": 0}
+    mapping = {}
+    for name in obfuscated:
+        kind = kinds.get(name, "var")
+        while True:
+            counters[kind] += 1
+            candidate = "%s_%d" % (kind, counters[kind])
+            if candidate not in taken and candidate not in keyword.kwlist:
+                break
+        mapping[name] = candidate
+        taken.add(candidate)
+    renamed = _apply_renames(source, mapping)
+    try:
+        ast.parse(renamed)
+    except SyntaxError:
+        return source
+    return renamed
+
+
 def rename_source(source, convention):
-    """Zwraca kod źródłowy z nazwami funkcji/metod/klas wg konwencji."""
+    """Zwraca kod źródłowy z nazwami funkcji/metod/klas wg konwencji.
+
+    Na końcu obfuskowane identyfikatory spoza ASCII są zastępowane nazwami
+    ``func_N`` / ``cls_N`` / ``var_N`` (patrz ``replace_non_ascii_identifiers``).
+    """
     if convention not in CONVENTIONS:
         raise ValueError("Nieznana konwencja: %r" % (convention,))
     if source.startswith("\ufeff"):
         source = source[1:]
     tree = ast.parse(source)
     mapping = build_rename_map(tree, convention)
-    if not mapping:
-        return source
-    return _apply_renames(source, mapping)
+    result = _apply_renames(source, mapping) if mapping else source
+    return replace_non_ascii_identifiers(result)
 
 
 def main(argv=None):

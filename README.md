@@ -24,6 +24,15 @@ references) are renamed together. Special names (`__init__`, `__name__`, …)
 and names that already match the convention are left unchanged; if the new
 name would collide with an existing name, that rename is skipped.
 
+Obfuscated identifiers containing non-ASCII characters (some mods, e.g. MCCC,
+store Arabic-looking names for functions, classes, variables, attributes and
+module aliases in the bytecode) are replaced with readable placeholders:
+`func_N` for functions/methods, `cls_N` for classes and `var_N` for variables,
+attributes and aliases (`naming.replace_non_ascii_identifiers`). All usages in
+the file are renamed consistently, string literals are untouched, taken names
+are skipped, and the result is validated with `ast.parse`. This cleanup runs
+for every convention, including `Bez zmian`.
+
 You can also run the renaming on a single file from the command line:
 
 ```bash

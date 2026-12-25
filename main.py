@@ -40,6 +40,13 @@ def write_decompiled_output(decompiled_file_path, source, convention=None):
             logging.error(error_message)
             logging.error(traceback.format_exc())
             print(error_message)
+    try:
+        # Obfuscated modules may contain non-ASCII identifiers (e.g. Arabic names in MCCC).
+        source = naming.replace_non_ascii_identifiers(source)
+    except Exception as e:
+        error_message = f"Failed to replace non-ASCII identifiers in {decompiled_file_path}: {str(e)}"
+        logging.error(error_message)
+        logging.error(traceback.format_exc())
     with open(decompiled_file_path, 'w', encoding='utf-8') as f:
         f.write(source)
 
