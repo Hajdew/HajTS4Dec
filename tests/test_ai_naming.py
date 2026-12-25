@@ -174,6 +174,40 @@ class AiNamingTestCase(unittest.TestCase):
         self.assertEqual(list(mapping.values()), ["apply_effect"])
         compile(new_source, "sample.py", "exec")
 
+    def test_placeholder_identifiers_are_proposed_and_renamed(self):
+        source = (
+            "def func_1(var_1, var_2):\n"
+            "    var_3 = var_1.var_4\n"
+            "    return var_3, var_2\n"
+            "\n"
+            "value = func_1(1, 2)\n"
+        )
+        captured = {}
+
+        def fake_chat(url, model, prompt, timeout=0):
+            captured["prompt"] = prompt
+            return '{"func_1": "combine", "var_1": "first", "var_2": "second", "var_3": "tmp", "var_4": "attr"}'
+
+        with mock.patch.object(ai_naming, "_ollama_chat", side_effect=fake_chat):
+            new_source, mapping = ai_naming.rename_source_with_ai(source)
+
+        self.assertIn("Placeholder identifiers", captured["prompt"])
+        self.assertIn("var_1", captured["prompt"])
+        self.assertEqual(mapping, {"func_1": "combine", "var_1": "first", "var_2": "second", "var_3": "tmp", "var_4": "attr"})
+        self.assertEqual(new_source, "def combine(first, second):\n    tmp = first.attr\n    return tmp, second\n\nvalue = combine(1, 2)\n")
+        compile(new_source, "x.py", "exec")
+
+    def test_placeholder_suggestions_are_validated(self):
+        source = "def func_1(var_1):\n    return var_1\n"
+        # Nowa nazwa będąca placeholderem nie jest poprawą.
+        self.assertEqual(ai_naming.sanitize_suggestions(source, {"func_1": "var_2", "var_1": "var_9"}), {})
+        # Nazwy spoza ASCII odrzucone.
+        self.assertEqual(ai_naming.sanitize_suggestions(source, {"var_1": "zrób_coś"}), {})
+        # Kolizja z istniejącą nazwą.
+        self.assertEqual(ai_naming.sanitize_suggestions(source, {"var_1": "func_1"}), {})
+        # Poprawna propozycja przechodzi.
+        self.assertEqual(ai_naming.sanitize_suggestions(source, {"var_1": "sim_info"}), {"var_1": "sim_info"})
+
     def test_apply_mapping_public_helper(self):
         renamed = naming.apply_mapping(SAMPLE, {"doSomething": "apply_effect", "__init__": "setup"})
         self.assertIn("def apply_effect(my_arg):", renamed)

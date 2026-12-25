@@ -39,16 +39,18 @@ MAX_NUM_CTX = 32768
 
 SYSTEM_PROMPT = (
     "You are a Python refactoring assistant for decompiled game mod code. "
-    "For each name from the given list (functions, methods and classes) propose a short, "
-    "descriptive English name that reflects what it does. Reply ONLY with a single JSON "
+    "For each name from the given list (functions, methods, classes and placeholder identifiers "
+    "like func_1, cls_1, var_1 that replaced obfuscated non-ASCII names) propose a short, "
+    "descriptive English name that reflects what it does or holds. Reply ONLY with a single JSON "
     "object mapping each old name to its new name, for example "
-    '{"doSomething": "apply_effect", "my_class": "sim_state"}. '
-    "Use snake_case for functions and methods, PascalCase for classes. "
+    '{"doSomething": "apply_effect", "my_class": "sim_state", "var_1": "occult_type"}. '
+    "Use snake_case for functions, methods, variables, parameters and attributes; PascalCase for classes. "
     "Do not rename dunder methods (__init__, __repr__, ...). "
     "Keep the names from the list as keys and do not add any other keys, comments or explanations."
 )
 
 _JSON_RE = re.compile(r"\{.*\}", re.DOTALL)
+_PLACEHOLDER_RE = re.compile(r"^(?:func|cls|var)_\d+$")
 _MAX_NAME_LENGTH = 60
 
 
@@ -129,7 +131,32 @@ def _definition_names(tree):
     return functions, classes
 
 
-def _build_prompt(source, functions, classes):
+def _placeholder_names(tree):
+    """Zwraca nazwy zastępcze func_N/cls_N/var_N (po obfuskowanych nazwach)."""
+    placeholders = set()
+    for node in ast.walk(tree):
+        candidates = []
+        if isinstance(node, ast.Name):
+            candidates.append(node.id)
+        elif isinstance(node, ast.arg):
+            candidates.append(node.arg)
+        elif isinstance(node, ast.Attribute):
+            candidates.append(node.attr)
+        elif isinstance(node, ast.alias) and node.asname:
+            candidates.append(node.asname)
+        elif isinstance(node, ast.keyword) and node.arg:
+            candidates.append(node.arg)
+        for name in candidates:
+            if _PLACEHOLDER_RE.match(name):
+                placeholders.add(name)
+    return placeholders
+
+
+def _sorted_names(names):
+    return sorted(names, key=lambda n: (n.rsplit("_", 1)[0], int(n.rsplit("_", 1)[1]) if n.rsplit("_", 1)[-1].isdigit() else 0))
+
+
+def _build_prompt(source, functions, classes, placeholders=()):
     names = []
     for name in sorted(functions):
         if not (name.startswith("__") and name.endswith("__")):
@@ -137,9 +164,15 @@ def _build_prompt(source, functions, classes):
     for name in sorted(classes):
         if not (name.startswith("__") and name.endswith("__")):
             names.append("class " + name)
-    if not names:
+    if not names and not placeholders:
         return None
-    return "Names to rename:\n" + "\n".join(names) + "\n\nSource code:\n```python\n" + source + "\n```"
+    prompt = ""
+    if names:
+        prompt += "Names to rename:\n" + "\n".join(names) + "\n\n"
+    if placeholders:
+        prompt += ("Placeholder identifiers (obfuscated names were replaced by these; propose meaningful names "
+                   "based on how each is used in the code below):\n" + ", ".join(_sorted_names(placeholders)) + "\n\n")
+    return prompt + "Source code:\n```python\n" + source + "\n```"
 
 
 def parse_suggestions(content):
@@ -172,7 +205,8 @@ def request_suggestions(source, url=None, model=None, timeout=DEFAULT_TIMEOUT):
     except SyntaxError as e:
         raise AiNamingError("Kod źródłowy ma błąd składni: %s" % e)
     functions, classes = _definition_names(tree)
-    prompt = _build_prompt(source, functions, classes)
+    placeholders = _placeholder_names(tree)
+    prompt = _build_prompt(source, functions, classes, placeholders)
     if prompt is None:
         return {}
     content = _ollama_chat(url or DEFAULT_URL, model or DEFAULT_MODEL, prompt, timeout=timeout)
@@ -189,11 +223,12 @@ def sanitize_suggestions(source, suggestions):
     except SyntaxError:
         return {}
     functions, classes = _definition_names(tree)
-    definitions = functions | classes
-    taken = naming._collect_identifiers(tree) | definitions
+    placeholders = _placeholder_names(tree)
+    allowed = functions | classes | placeholders
+    taken = naming._collect_identifiers(tree) | allowed
     mapping = {}
     for old, new in suggestions.items():
-        if old not in definitions:
+        if old not in allowed:
             continue
         if old.startswith("__") and old.endswith("__"):
             continue
@@ -201,6 +236,8 @@ def sanitize_suggestions(source, suggestions):
             continue
         new = new.strip()
         if not new or len(new) > _MAX_NAME_LENGTH or not new.isidentifier():
+            continue
+        if not new.isascii() or _PLACEHOLDER_RE.match(new):
             continue
         if keyword.iskeyword(new) or (new.startswith("__") and new.endswith("__")):
             continue

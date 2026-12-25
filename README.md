@@ -63,9 +63,11 @@ prompt size), because Ollama's default context is sometimes too small for a
 whole decompiled file (HTTP 400).
 
 When the checkbox is on, after decompilation every file is sent to the model
-with the list of its `def`/`class` names. The model replies with a JSON
+with the list of its `def`/`class` names and its placeholder identifiers
+(`func_N`, `cls_N`, `var_N` created from obfuscated non-ASCII names, including
+local variables, parameters and attributes). The model replies with a JSON
 mapping `old name -> new descriptive name` (a single request, no per-name
-questions). The result is applied automatically, but always validated first:
+questions), so e.g. `var_5` can become `occult_type`. The result is applied automatically, but always validated first:
 names must be valid identifiers (not keywords, not dunder names), functions
 and methods are converted to `snake_case`, classes to `PascalCase`, names
 colliding with existing identifiers are skipped and the final code must pass
