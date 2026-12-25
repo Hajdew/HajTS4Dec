@@ -119,22 +119,24 @@ class AiNamingTestCase(unittest.TestCase):
         self.assertNotIn("helper", result)
         self.assertNotIn("nie_ma_takiej", result)
 
-    def test_sanitize_suggestions_skips_collisions_and_duplicates(self):
-        # "helper" i "item" już istnieją w kodzie -> nie można ich zająć.
+    def test_sanitize_suggestions_resolves_collisions_with_suffix(self):
+        # "helper" i "item" już istnieją w kodzie -> propozycje dostają sufiks _2.
         suggestions = {"doSomething": "helper", "changeMood": "item"}
-        self.assertEqual(ai_naming.sanitize_suggestions(SAMPLE, suggestions), {})
+        self.assertEqual(ai_naming.sanitize_suggestions(SAMPLE, suggestions), {"doSomething": "helper_2", "changeMood": "item_2"})
+        # Sufiks nie może wejść w kolizję z istniejącą nazwą helper_2.
+        source = SAMPLE + "\nhelper_2 = 1\n"
+        self.assertEqual(ai_naming.sanitize_suggestions(source, {"doSomething": "helper"}), {"doSomething": "helper_3"})
         # Nazwa klasy jest normalizowana do PascalCase, więc "my_class" -> "MyClass".
         self.assertEqual(ai_naming.sanitize_suggestions(SAMPLE, {"my_class": "my_class"}), {"my_class": "MyClass"})
-        # Funkcja nie może dostać nazwy, która po normalizacji koliduje z istniejącą funkcją.
-        self.assertEqual(ai_naming.sanitize_suggestions(SAMPLE, {"doSomething": "Helper"}), {})
+        # Funkcja "Helper" po normalizacji to "helper" (kolizja) -> "helper_2".
+        self.assertEqual(ai_naming.sanitize_suggestions(SAMPLE, {"doSomething": "Helper"}), {"doSomething": "helper_2"})
         # Klasa "Helper" to inny identyfikator niż funkcja "helper" (wielkość liter ma znaczenie).
         self.assertEqual(ai_naming.sanitize_suggestions(SAMPLE, {"my_class": "helper"}), {"my_class": "Helper"})
 
-        # Dwie funkcje nie mogą dostać tej samej nowej nazwy.
+        # Dwie funkcje nie mogą dostać tej samej nowej nazwy: druga dostaje _2.
         suggestions = {"doSomething": "run_action", "helper": "runAction"}
         result = ai_naming.sanitize_suggestions(SAMPLE, suggestions)
-        self.assertEqual(len(result), 1)
-        self.assertEqual(list(result.values()), ["run_action"])
+        self.assertEqual(result, {"doSomething": "run_action", "helper": "run_action_2"})
 
     def test_rename_source_with_ai_renames_definitions_and_usages(self):
         response = '{"doSomething": "apply_effect", "my_class": "sim_state", "changeMood": "set_mood"}'
@@ -171,7 +173,7 @@ class AiNamingTestCase(unittest.TestCase):
     def test_rename_source_with_ai_ignores_broken_suggestions(self):
         with mock.patch.object(ai_naming, "_ollama_chat", return_value='{"doSomething": "apply_effect", "helper": "apply_effect"}'):
             new_source, mapping = ai_naming.rename_source_with_ai(SAMPLE)
-        self.assertEqual(list(mapping.values()), ["apply_effect"])
+        self.assertEqual(set(mapping.values()), {"apply_effect", "apply_effect_2"})
         compile(new_source, "sample.py", "exec")
 
     def test_placeholder_identifiers_are_proposed_and_renamed(self):
@@ -203,8 +205,10 @@ class AiNamingTestCase(unittest.TestCase):
         self.assertEqual(ai_naming.sanitize_suggestions(source, {"func_1": "var_2", "var_1": "var_9"}), {})
         # Nazwy spoza ASCII odrzucone.
         self.assertEqual(ai_naming.sanitize_suggestions(source, {"var_1": "zrób_coś"}), {})
-        # Kolizja z istniejącą nazwą.
+        # Nazwa-placeholder jest odrzucana jako "nowa" nazwa.
         self.assertEqual(ai_naming.sanitize_suggestions(source, {"var_1": "func_1"}), {})
+        # Kolizja z istniejącą nazwą -> sufiks.
+        self.assertEqual(ai_naming.sanitize_suggestions("def func_1(var_1, sim_info):\n    return var_1\n", {"var_1": "sim_info"}), {"var_1": "sim_info_2"})
         # Poprawna propozycja przechodzi.
         self.assertEqual(ai_naming.sanitize_suggestions(source, {"var_1": "sim_info"}), {"var_1": "sim_info"})
 

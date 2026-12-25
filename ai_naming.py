@@ -246,7 +246,18 @@ def sanitize_suggestions(source, suggestions):
         if not new or new == old:
             continue
         if new in taken or new in mapping.values():
-            continue
+            # Nazwa jest już zajęta (np. parametr `occult_type` w innych funkcjach),
+            # więc zamiast tracić propozycję AI dokładamy czytelny sufiks _2, _3, ...
+            base = new[:_MAX_NAME_LENGTH - 4]
+            candidate = None
+            for number in range(2, 100):
+                attempt = "%s_%d" % (base, number)
+                if attempt not in taken and attempt not in mapping.values() and attempt != old:
+                    candidate = attempt
+                    break
+            if candidate is None:
+                continue
+            new = candidate
         mapping[old] = new
         taken.add(new)
     return mapping

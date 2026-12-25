@@ -67,13 +67,18 @@ with the list of its `def`/`class` names and its placeholder identifiers
 (`func_N`, `cls_N`, `var_N` created from obfuscated non-ASCII names, including
 local variables, parameters and attributes). The model replies with a JSON
 mapping `old name -> new descriptive name` (a single request, no per-name
-questions), so e.g. `var_5` can become `occult_type`. The result is applied automatically, but always validated first:
-names must be valid identifiers (not keywords, not dunder names), functions
-and methods are converted to `snake_case`, classes to `PascalCase`, names
-colliding with existing identifiers are skipped and the final code must pass
-`ast.parse`. If Ollama is not running or returns something unusable, the file
-stays as produced by the convention step and the error is logged. The checkbox
-is pre-selected when Ollama is detected at startup.
+questions), so e.g. `var_5` can become `occult_type`. The result is applied
+automatically, but always validated first: names must be valid identifiers
+(not keywords, not dunder names, ASCII only, never another `func_N`/`cls_N`/
+`var_N` placeholder), functions and methods are converted to `snake_case`,
+classes to `PascalCase`, and the final code must pass `ast.parse`. If a
+proposed name already exists in the file (e.g. the model suggests
+`occult_type`, which is already a parameter name), the rename is not dropped
+— it gets a numeric suffix (`occult_type_2`, `occult_type_3`, ...), so the
+suggestion is kept without breaking the code. If Ollama is not running or
+returns something unusable, the file stays as produced by the convention step
+and the error is logged. The checkbox is pre-selected when Ollama is detected
+at startup.
 
 ### Requirements
 - Python 3.x
