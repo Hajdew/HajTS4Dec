@@ -231,6 +231,41 @@ def replace_non_ascii_identifiers(source):
     return renamed
 
 
+_PLACEHOLDER_RE = re.compile(r"^(?:func|cls|var)_\d+$")
+
+
+def is_obfuscated(source):
+    """Czy kod zawiera oznaki obfuskacji nazw?
+
+    Obfuskacją są identyfikatory spoza ASCII (np. arabskie nazwy z MCCC)
+    oraz nazwy zastępcze ``func_N`` / ``cls_N`` / ``var_N`` utworzone przez
+    ``replace_non_ascii_identifiers``. Zwykłe, czytelne nazwy (jak w
+    WonderfulWhims) nie są obfuskacją.
+    """
+    if source.startswith("\ufeff"):
+        source = source[1:]
+    try:
+        tokens = tokenize.generate_tokens(io.StringIO(source).readline)
+        for tok in tokens:
+            if tok.type == tokenize.NAME and (not tok.string.isascii() or _PLACEHOLDER_RE.match(tok.string)):
+                return True
+    except (tokenize.TokenError, IndentationError, SyntaxError):
+        return False
+    return False
+
+
+def rename_source_auto(source, convention):
+    """Rename tylko dla plików obfuskowanych; zwykłe pliki zostawia bez zmian.
+
+    Nieobfuskowane mody (czytelne angielskie nazwy) nie potrzebują ani
+    normalizacji snake_case, ani czyszczenia placeholderów.
+    """
+    cleaned = source.lstrip("\ufeff")
+    if not is_obfuscated(cleaned):
+        return cleaned
+    return rename_source(cleaned, convention)
+
+
 def rename_source(source, convention):
     """Zwraca kod źródłowy z nazwami funkcji/metod/klas wg konwencji.
 

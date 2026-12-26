@@ -81,6 +81,27 @@ class NonAsciiIdentifierTestCase(unittest.TestCase):
         self.assertEqual(naming.replace_non_ascii_identifiers(source), source)
 
 
+class ObfuscationDetectionTestCase(unittest.TestCase):
+    def test_plain_ascii_names_are_not_obfuscated(self):
+        self.assertFalse(naming.is_obfuscated("def my_function(my_arg):\n    return my_arg\n"))
+        self.assertFalse(naming.is_obfuscated("class MyClass:\n    def method(self):\n        return 1\n"))
+
+    def test_non_ascii_names_are_obfuscated(self):
+        self.assertTrue(naming.is_obfuscated("def دوال(س):\n    return س\n"))
+
+    def test_placeholder_names_are_obfuscated(self):
+        self.assertTrue(naming.is_obfuscated("var_5 = OccultType\nx = var_5.ALIEN\n"))
+
+    def test_rename_source_auto_skips_plain_files(self):
+        source = "def myMethod(myArg):\n    return myArg\n"
+        self.assertEqual(naming.rename_source_auto(source, naming.SNAKE_CASE), source)
+
+    def test_rename_source_auto_renames_obfuscated_files(self):
+        source = "def myMethod(س):\n    return س\n"
+        result = naming.rename_source_auto(source, naming.SNAKE_CASE)
+        self.assertEqual(result, "def my_method(var_1):\n    return var_1\n")
+
+
 class NamingTestCase(unittest.TestCase):
     def test_to_snake_case(self):
         cases = {

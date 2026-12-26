@@ -31,6 +31,9 @@ def doSomething(my_arg):
 
 def helper(value):
     return value
+
+
+var_99 = helper
 '''
 
 
@@ -246,7 +249,7 @@ class AiNamingTestCase(unittest.TestCase):
         compile(new_source, "big.py", "exec")
 
     def test_large_class_split_repeats_header(self):
-        methods = "\n".join("    def method_%d(self):\n        return %d\n" % (i, i) for i in range(30))
+        methods = "\n".join("    def method_%d(self):\n        return var_1\n" % i for i in range(30))
         source = "class BigClass:\n" + methods
         prompts = []
 
@@ -290,6 +293,14 @@ class AiNamingTestCase(unittest.TestCase):
         self.assertGreater(calls["n"], 2)
         self.assertIn("func_19", suggestions)
         self.assertNotIn("func_0", suggestions)
+
+    def test_non_obfuscated_source_skips_ai_without_request(self):
+        source = "def my_function(my_arg):\n    return my_arg\n\nresult = my_function(1)\n"
+        with mock.patch.object(ai_naming, "_ollama_chat") as chat:
+            new_source, mapping = ai_naming.rename_source_with_ai(source)
+        chat.assert_not_called()
+        self.assertEqual(new_source, source)
+        self.assertEqual(mapping, {})
 
     def test_apply_mapping_public_helper(self):
         renamed = naming.apply_mapping(SAMPLE, {"doSomething": "apply_effect", "__init__": "setup"})

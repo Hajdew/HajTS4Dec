@@ -34,7 +34,8 @@ def write_decompiled_output(decompiled_file_path, source, convention=None):
     """Zapisuje zdekompilowany kod, opcjonalnie normalizując nazwy definicji."""
     if convention in naming.CONVENTIONS:
         try:
-            source = naming.rename_source(source, convention)
+            # Nieobfuskowane pliki zostawiamy bez zmian (bez snake_case i bez placeholderow).
+            source = naming.rename_source_auto(source, convention)
         except Exception as e:
             error_message = f"Failed to rename definitions in {decompiled_file_path}: {str(e)}"
             logging.error(error_message)
@@ -220,6 +221,11 @@ def start_decompiling():
             try:
                 with open(output_py, 'r', encoding='utf-8') as f:
                     source = f.read()
+                if not naming.is_obfuscated(source):
+                    ai_skipped += 1
+                    console_text.insert('1.0', prefix + f"AI pominięte (nieobfuskowany plik): {output_py} \n")
+                    root.update()
+                    continue
                 new_source, ai_mapping = ai_naming.rename_source_with_ai(source, url=ai_url, model=ai_model)
                 if ai_mapping:
                     with open(output_py, 'w', encoding='utf-8') as f:

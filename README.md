@@ -18,11 +18,16 @@ You can use it if you found bug and want to fix it or just you are curious what 
 3. Click "Start Decompiling" to decompile the `.pyc` files.
 4. The results will be saved to `./modfile_decompiled/` and the process will be logged.
 
-The convention is applied automatically to every decompiled file: names of
-`def`/`class` definitions and all their usages in the file (calls, attributes,
-references) are renamed together. Special names (`__init__`, `__name__`, …)
-and names that already match the convention are left unchanged; if the new
-name would collide with an existing name, that rename is skipped.
+The convention is applied automatically to **obfuscated** decompiled files
+only: names of `def`/`class` definitions and all their usages in the file
+(calls, attributes, references) are renamed together. A file counts as
+obfuscated when it contains non-ASCII identifiers or `func_N`/`cls_N`/`var_N`
+placeholders. Plain mods with readable names (e.g. WonderfulWhims) are left
+completely untouched — no snake_case conversion and no AI naming
+(`AI pominięte (nieobfuskowany plik)` in the GUI). Special names
+(`__init__`, `__name__`, …) and names that already match the convention are
+left unchanged; if the new name would collide with an existing name, that
+rename is skipped.
 
 Obfuscated identifiers containing non-ASCII characters (some mods, e.g. MCCC,
 store Arabic-looking names for functions, classes, variables, attributes and

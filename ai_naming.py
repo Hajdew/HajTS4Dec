@@ -434,9 +434,28 @@ def sanitize_suggestions(source, suggestions):
     return mapping
 
 
+def _is_obfuscated(tree):
+    """Czy w drzewie AST są obfuskowane nazwy (nie-ASCII lub placeholdery func_N/var_N)?"""
+    functions, classes = _definition_names(tree)
+    names = naming._collect_identifiers(tree) | functions | classes
+    if any(not name.isascii() for name in names):
+        return True
+    return bool(_placeholder_names(tree))
+
+
 def rename_source_with_ai(source, url=None, model=None, timeout=DEFAULT_TIMEOUT):
-    """Zwraca (nowy_kod, mapowanie) po podmianie nazw zaproponowanych przez AI."""
+    """Zwraca (nowy_kod, mapowanie) po podmianie nazw zaproponowanych przez AI.
+
+    Nieobfuskowane pliki (czytelne nazwy, brak placeholderów) są pomijane
+    bez pytania modelu.
+    """
     source = source.lstrip("\ufeff")
+    try:
+        tree = ast.parse(source)
+    except SyntaxError:
+        return source, {}
+    if not _is_obfuscated(tree):
+        return source, {}
     suggestions = request_suggestions(source, url=url, model=model, timeout=timeout)
     mapping = sanitize_suggestions(source, suggestions)
     if not mapping:
