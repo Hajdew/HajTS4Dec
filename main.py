@@ -121,9 +121,14 @@ def copy_files(file_info, temp_dir, output_dir):
         return error_message
 
 def set_progress(total, done):
-    """Aktualizuje pasek postępu GUI (widget tworzony w sekcji __main__)."""
+    """Aktualizuje pasek postępu GUI (Canvas tworzony w sekcji __main__)."""
     try:
-        progress_bar.config(maximum=max(int(total), 1), value=int(done))
+        width = progress_bar.winfo_width()
+        if width <= 1:
+            root.update_idletasks()
+            width = progress_bar.winfo_width()
+        fraction = min(max(int(done) / max(int(total), 1), 0.0), 1.0)
+        progress_bar.coords(progress_rect, 2, 2, max(2, int(width * fraction) - 2), progress_bar.winfo_height() - 2)
     except Exception:
         pass
 
@@ -284,7 +289,7 @@ def start_decompiling():
     if ai_summary:
         final_text += f" | {ai_summary}"
     try:
-        set_progress(progress_bar["maximum"], progress_bar["maximum"])
+        set_progress(1, 1)
     except Exception:
         pass
     progress_label.config(text=final_text)
@@ -359,8 +364,10 @@ if __name__ == '__main__':
     start_row.pack(fill="x", padx=10, pady=20)
     decompile_button = Button(start_row, text="Start Decompiling", command=start_decompiling,font=text_font)
     decompile_button.pack(side="left", padx=(0, 10))
-    progress_bar = ttk.Progressbar(start_row, orient="horizontal", mode="determinate", maximum=1, value=0)
+    from tkinter import Canvas
+    progress_bar = Canvas(start_row, height=34, bg="#e8e8e8", relief="sunken", borderwidth=1, highlightthickness=0)
     progress_bar.pack(side="left", fill="x", expand=True)
+    progress_rect = progress_bar.create_rectangle(2, 2, 2, 32, fill="#4da3ff", outline="")
 
     progress_label = Label(root, text="",font=text_font)
     progress_label.pack()
