@@ -120,6 +120,14 @@ def copy_files(file_info, temp_dir, output_dir):
         print(error_message)
         return error_message
 
+def set_progress(total, done):
+    """Aktualizuje pasek postępu GUI (widget tworzony w sekcji __main__)."""
+    try:
+        progress_bar.config(maximum=max(int(total), 1), value=int(done))
+    except Exception:
+        pass
+
+
 # Function to run the decompilation process
 def start_decompiling():
     print("start")
@@ -132,6 +140,7 @@ def start_decompiling():
     output_dir = './modfile_decompiled/'
     temp_dir = './temp_extract/'
     convention = NAMING_OPTIONS[naming_combo.current()][1]
+    set_progress(1, 0)
 
     # Make sure the output directory exists
     os.makedirs(output_dir, exist_ok=True)
@@ -171,7 +180,9 @@ def start_decompiling():
             for file_info in all_pyc_files
         }
 
+        set_progress(len(futures), 0)
         for done_count, future in enumerate(tqdm(as_completed(futures), total=len(futures), desc="Decompiling files", unit="file"), 1):
+            set_progress(len(futures), done_count)
             progress_label.config(text=f"Decompiling: {done_count}/{len(futures)}")
             try:
                 result = future.result()
@@ -193,7 +204,9 @@ def start_decompiling():
             for file_info in another_files
         }
 
+        set_progress(len(futures), 0)
         for done_count, future in enumerate(tqdm(as_completed(futures), total=len(futures), desc="Copy files", unit="file"), 1):
+            set_progress(len(futures), done_count)
             result = future.result()
             console_text.insert('1.0', f"[Copy {done_count}/{len(futures)}] " + result + " \n")
             root.update()
@@ -213,10 +226,12 @@ def start_decompiling():
         ai_skipped = 0
         ai_failed = 0
         progress_label.config(text=f"AI naming (Ollama: {ai_model}): 0/{ai_total}")
+        set_progress(ai_total, 0)
         console_text.insert('1.0', f'AI naming (Ollama: {ai_model}): {ai_total} plików \n')
         root.update()
         for ai_index, output_py in enumerate(ai_targets, 1):
             prefix = f"[AI {ai_index}/{ai_total}] "
+            set_progress(ai_total, ai_index)
             progress_label.config(text=f"AI naming (Ollama: {ai_model}): {ai_index}/{ai_total}")
             try:
                 with open(output_py, 'r', encoding='utf-8') as f:
@@ -268,6 +283,10 @@ def start_decompiling():
     final_text = f"Decompiled files saved to {output_dir}"
     if ai_summary:
         final_text += f" | {ai_summary}"
+    try:
+        set_progress(progress_bar["maximum"], progress_bar["maximum"])
+    except Exception:
+        pass
     progress_label.config(text=final_text)
     messagebox.showinfo("Complete", f"Decompiled files saved to {output_dir}")
 
@@ -341,6 +360,9 @@ if __name__ == '__main__':
 
     progress_label = Label(root, text="",font=text_font)
     progress_label.pack()
+
+    progress_bar = ttk.Progressbar(root, orient="horizontal", mode="determinate", maximum=1, value=0)
+    progress_bar.pack(fill="x", padx=10, pady=(0, 6))
 
         # Add a button to toggle console output
     Label(root, text="Output:").pack(side="top", anchor="nw")
