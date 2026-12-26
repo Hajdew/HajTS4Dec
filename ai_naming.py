@@ -227,61 +227,100 @@ def _split_text_by_lines(text, budget):
     return parts
 
 
+_DEF_LINE_RE = re.compile(r"^\s*(?:async\s+def|def|class)\s+([A-Za-z_]\w*)", re.M)
+
+
+def _defs_in_nodes(nodes):
+    """Nazwy funkcji/metod/klas zdefiniowanych w podanych węzłach AST."""
+    names = set()
+    for node in nodes:
+        for sub in ast.walk(node):
+            if isinstance(sub, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                names.add(sub.name)
+    return names
+
+
+def _text_parts_with_owners(text, budget):
+    """Dzieli tekst po liniach; zwraca [(fragment, nazwy definicji w nim zawarte)]."""
+    parts = _split_text_by_lines(text, budget)
+    result, seen = [], set()
+    for part in parts:
+        owners = set(_DEF_LINE_RE.findall(part)) - seen
+        seen |= owners
+        result.append((part, owners))
+    return result
+
+
 def _split_node(node, lines, budget):
     """Dzieli węzeł najwyższego poziomu na fragmenty mieszczące się w budżecie znaków.
 
     Duże klasy/funkcje są dzielone po granicach instrukcji ciała z powtórzonym
     nagłówkiem (``class X:`` / ``def f(...):``), żeby model widział kontekst.
+    Zwraca listę par ``(tekst, nazwy_definicji)``; nazwy definicji są przypisane
+    tylko do tego fragmentu, w którym definicja faktycznie się zaczyna
+    (powtórzony nagłówek nie liczy się jako kolejna definicja).
     """
     start = _node_start_line(node)
     text = _lines_to_text(lines, start, node.end_lineno)
     if len(text) <= budget:
-        return [text]
+        return [(text, _defs_in_nodes([node]))]
     body = getattr(node, "body", None)
     if isinstance(node, (ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)) and body:
         header_end = _node_start_line(body[0]) - 1
         header = _lines_to_text(lines, start, header_end)
         available = budget - len(header)
         if available <= 50:
-            return _split_text_by_lines(text, budget)
-        pieces, current, current_size = [], [header], len(header)
+            return _text_parts_with_owners(text, budget)
+        pieces = []
+        current, current_size, current_owners = [header], len(header), {node.name}
         for stmt in body:
             stmt_text = _lines_to_text(lines, _node_start_line(stmt), stmt.end_lineno)
-            parts = [stmt_text] if len(stmt_text) <= available else _split_text_by_lines(stmt_text, available)
-            for part in parts:
-                if current_size + len(part) > budget and len(current) > 1:
-                    pieces.append("".join(current))
-                    current, current_size = [header], len(header)
-                current.append(part)
-                current_size += len(part)
+            if len(stmt_text) <= available:
+                stmt_parts = [(stmt_text, _defs_in_nodes([stmt]))]
+            else:
+                stmt_parts = _text_parts_with_owners(stmt_text, available)
+            for part_text, part_owners in stmt_parts:
+                if current_size + len(part_text) > budget and len(current) > 1:
+                    pieces.append(("".join(current), current_owners))
+                    current, current_size, current_owners = [header], len(header), set()
+                current.append(part_text)
+                current_size += len(part_text)
+                current_owners |= part_owners
         if len(current) > 1:
-            pieces.append("".join(current))
-        return pieces or _split_text_by_lines(text, budget)
-    return _split_text_by_lines(text, budget)
+            pieces.append(("".join(current), current_owners))
+        return pieces or _text_parts_with_owners(text, budget)
+    return _text_parts_with_owners(text, budget)
 
 
 def _split_source_chunks(source, tree, max_chars=None):
-    """Dzieli plik na fragmenty (po granicach definicji/instrukcji) o zadanej długości."""
+    """Dzieli plik na fragmenty (po granicach definicji/instrukcji).
+
+    Zwraca listę par ``(tekst_fragmentu, nazwy_definicji_w_fragmencie)``.
+    """
     max_chars = max_chars or CHUNK_MAX_CHARS
     if len(source) <= max_chars:
-        return [source]
+        return [(source, _defs_in_nodes(tree.body))]
     lines = source.splitlines(keepends=True)
-    chunks, current, current_size = [], [], 0
+    pieces = []
     for node in tree.body:
-        for part in _split_node(node, lines, max_chars):
-            if current_size + len(part) > max_chars and current:
-                chunks.append("".join(current))
-                current, current_size = [], 0
-            current.append(part)
-            current_size += len(part)
+        pieces.extend(_split_node(node, lines, max_chars))
+    chunks = []
+    current, current_size, current_owners = [], 0, set()
+    for part, owners in pieces:
+        if current_size + len(part) > max_chars and current:
+            chunks.append(("".join(current), current_owners))
+            current, current_size, current_owners = [], 0, set()
+        current.append(part)
+        current_owners |= owners
+        current_size += len(part)
     if current:
-        chunks.append("".join(current))
+        chunks.append(("".join(current), current_owners))
     if not chunks:
-        return [source]
+        return [(source, _defs_in_nodes(tree.body))]
     # Nagłówek pliku (komentarze/importy przed pierwszą definicją) dołączamy do pierwszego fragmentu.
     head = "".join(lines[:_node_start_line(tree.body[0]) - 1]) if tree.body else ""
     if head:
-        chunks[0] = head + chunks[0]
+        chunks[0] = (head + chunks[0][0], chunks[0][1])
     return chunks
 
 
@@ -291,17 +330,24 @@ def _names_in_text(names, text):
 
 
 def _request_chunked(source, tree, functions, classes, placeholders, url, model, timeout):
-    """Dla dużych plików: pyta model o każdy fragment osobno i scala propozycje."""
+    """Dla dużych plików: pyta model o każdy fragment osobno i scala propozycje.
+
+    O funkcje/metody/klasy pytamy tylko we fragmencie, w którym dana definicja
+    się zaczyna (żeby nie wysyłać 57 razy tego samego pytania o jedną klasę);
+    o placeholdery (zmienne/atrybuty) — we fragmentach, w których występują.
+    """
     chunks = _split_source_chunks(source, tree)
     merged = {}
     errors = []
-    for index, chunk in enumerate(chunks, 1):
-        chunk_functions = _names_in_text(functions, chunk)
-        chunk_classes = _names_in_text(classes, chunk)
+    requests = 0
+    for index, (chunk, owners) in enumerate(chunks, 1):
+        chunk_functions = functions & owners
+        chunk_classes = classes & owners
         chunk_placeholders = _names_in_text(placeholders, chunk)
         prompt = _build_prompt(chunk, chunk_functions, chunk_classes, chunk_placeholders)
         if prompt is None:
             continue
+        requests += 1
         try:
             content = _ollama_chat(url or DEFAULT_URL, model or DEFAULT_MODEL, prompt, timeout=timeout)
             part = parse_suggestions(content)
@@ -310,8 +356,8 @@ def _request_chunked(source, tree, functions, classes, placeholders, url, model,
             continue
         for old, new in part.items():
             merged.setdefault(old, new)
-    if errors and not merged and len(errors) == len(chunks):
-        raise AiNamingError("Nie udało się nazwać dużego pliku (%d fragmentów): %s" % (len(chunks), errors[0]))
+    if errors and not merged and requests and len(errors) == requests:
+        raise AiNamingError("Nie udało się nazwać dużego pliku (%d fragmentów): %s" % (requests, errors[0]))
     return merged
 
 

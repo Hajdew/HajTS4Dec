@@ -258,8 +258,16 @@ class AiNamingTestCase(unittest.TestCase):
                 mock.patch.object(ai_naming, "_ollama_chat", side_effect=fake_chat):
             new_source, mapping = ai_naming.rename_source_with_ai(source)
 
-        self.assertGreater(len(prompts), 2)
-        self.assertTrue(all("class BigClass:" in p for p in prompts))
+        # Fragmenty są dzielone z powtórzonym nagłówkiem klasy...
+        import ast
+        chunks = ai_naming._split_source_chunks(source, ast.parse(source), 500)
+        self.assertGreater(len(chunks), 2)
+        self.assertTrue(all("class BigClass:" in text for text, _owners in chunks))
+        self.assertIn("BigClass", chunks[0][1])  # + metody, ktore zaczynaja sie w pierwszym fragmencie
+        self.assertTrue(all("BigClass" not in owners for _text, owners in chunks[1:]))
+        # ...ale o klasę pytamy tylko raz (w fragmencie, gdzie zaczyna się definicja).
+        class_prompts = [p for p in prompts if "class BigClass" in p.split("Source code:")[0]]
+        self.assertEqual(len(class_prompts), 1)
         self.assertEqual(mapping, {"BigClass": "RenamedClass"})
         self.assertIn("class RenamedClass:", new_source)
 
