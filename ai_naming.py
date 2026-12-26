@@ -34,11 +34,11 @@ DEFAULT_MODEL = os.environ.get("HAJTS4DEC_OLLAMA_MODEL", "deepseek-coder-v2:16b"
 DEFAULT_TIMEOUT = 300
 # Ollama's default context is often too small for whole decompiled files (HTTP 400),
 # so the context is raised explicitly and grown with the prompt size.
-DEFAULT_NUM_CTX = int(os.environ.get("HAJTS4DEC_OLLAMA_NUM_CTX", "16384"))
-MAX_NUM_CTX = 32768
+DEFAULT_NUM_CTX = int(os.environ.get("HAJTS4DEC_OLLAMA_NUM_CTX", "8192"))
+MAX_NUM_CTX = 16384
 # Pliki większe niż to są dzielone na fragmenty (po granicach definicji/instrukcji)
 # i model jest pytany o każdy fragment osobno.
-CHUNK_MAX_CHARS = int(os.environ.get("HAJTS4DEC_OLLAMA_CHUNK_CHARS", "14000"))
+CHUNK_MAX_CHARS = int(os.environ.get("HAJTS4DEC_OLLAMA_CHUNK_CHARS", "9000"))
 
 SYSTEM_PROMPT = (
     "You are a Python refactoring assistant for decompiled game mod code. "

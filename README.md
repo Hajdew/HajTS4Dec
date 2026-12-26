@@ -58,9 +58,12 @@ The model was chosen by benchmarking on real MCCC 2026 modules: unlike
 `qwen2.5-coder:7b`/`14b` it did not refuse any file (the Qwen models declined
 files with occult/gedcom content), and it was ~2.5x faster than
 `bielik-11b-v3.2` (still a good fallback if you prefer a Polish model).
-The request sets `num_ctx` explicitly (16384, growing up to 32768 with the
-prompt size), because Ollama's default context is sometimes too small for a
-whole decompiled file (HTTP 400).
+The request sets `num_ctx` explicitly (8192 by default, growing up to 16384
+with the prompt size; chunks are capped at 9000 characters), because Ollama's
+default context is sometimes too small for a whole decompiled file (HTTP 400),
+while a large context wastes VRAM/RAM on the KV cache. The defaults fit
+12 GB VRAM machines; raise `HAJTS4DEC_OLLAMA_NUM_CTX` /
+`HAJTS4DEC_OLLAMA_CHUNK_CHARS` on bigger hardware.
 
 When the checkbox is on, after decompilation every file is sent to the model
 with the list of its `def`/`class` names and its placeholder identifiers
@@ -81,7 +84,7 @@ and the error is logged. The checkbox is pre-selected when Ollama is detected
 at startup.
 
 Large files are not skipped: if the source is longer than `CHUNK_MAX_CHARS`
-(default 14000 characters, env `HAJTS4DEC_OLLAMA_CHUNK_CHARS`), it is split
+(default 9000 characters, env `HAJTS4DEC_OLLAMA_CHUNK_CHARS`), it is split
 into chunks along top-level definitions/statements (big classes and functions
 are split at statement boundaries and every chunk repeats the `class X:` /
 `def f(...):` header, so the model keeps context). The model is asked about
