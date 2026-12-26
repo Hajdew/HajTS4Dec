@@ -154,6 +154,28 @@ def _apply_renames(source, mapping):
     return "".join(lines)
 
 
+def apply_mapping(source, mapping):
+    """Podmienia podane nazwy (stara -> nowa) w kodzie źródłowym.
+
+    Nie zmienia nazw specjalnych ani nie waliduje mapowania — służy do
+    zastosowania wcześniej sprawdzonego mapowania (np. z ``ai_naming.py``).
+    """
+    if not mapping:
+        return source
+    if source.startswith("\ufeff"):
+        source = source[1:]
+    safe = {}
+    for old, new in mapping.items():
+        if old == new or not isinstance(new, str) or not new.isidentifier():
+            continue
+        if old.startswith("__") and old.endswith("__"):
+            continue
+        safe[old] = new
+    if not safe:
+        return source
+    return _apply_renames(source, safe)
+
+
 def rename_source(source, convention):
     """Zwraca kod źródłowy z nazwami funkcji/metod/klas wg konwencji."""
     if convention not in CONVENTIONS:

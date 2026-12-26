@@ -8,12 +8,13 @@ import traceback
 import decompyle3
 import multiprocessing
 from concurrent.futures import ProcessPoolExecutor, as_completed
-from tkinter import Tk, Label, Button, filedialog, messagebox, Frame, Text, StringVar, ttk
+from tkinter import Tk, Label, Button, filedialog, messagebox, Frame, Text, StringVar, BooleanVar, Checkbutton, Entry, LabelFrame, ttk
 from tkinter.font import Font
 from datetime import datetime
 from io import StringIO
 from tqdm import tqdm
 import naming
+import ai_naming
 
 
 # Set up logging for errors
@@ -182,6 +183,34 @@ def start_decompiling():
             console_text.insert('1.0',future.result()+ " \n")
             root.update()
     
+    # Step 3.6: Optional AI naming of functions, methods and classes with local Ollama
+    if ai_naming_var.get():
+        ai_url = ai_url_var.get().strip() or ai_naming.DEFAULT_URL
+        ai_model = ai_model_var.get().strip() or ai_naming.DEFAULT_MODEL
+        console_text.insert('1.0', f'AI naming (Ollama: {ai_model}) \n')
+        root.update()
+        for pyc_root, pyc_file in all_pyc_files:
+            output_py = os.path.join(output_dir, os.path.relpath(pyc_root, temp_dir), f'{pyc_file[:-4]}.py')
+            if not os.path.exists(output_py):
+                continue
+            try:
+                with open(output_py, 'r', encoding='utf-8') as f:
+                    source = f.read()
+                new_source, ai_mapping = ai_naming.rename_source_with_ai(source, url=ai_url, model=ai_model)
+                if ai_mapping:
+                    with open(output_py, 'w', encoding='utf-8') as f:
+                        f.write(new_source)
+                    ai_message = f"AI names: {output_py} ({len(ai_mapping)}): " + ", ".join(
+                        f"{old} -> {new}" for old, new in sorted(ai_mapping.items()))
+                else:
+                    ai_message = f"AI names: {output_py} (bez zmian)"
+            except Exception as e:
+                ai_message = f"AI naming failed for {output_py}: {e}"
+                logging.error(ai_message)
+                logging.error(traceback.format_exc())
+            console_text.insert('1.0', ai_message + " \n")
+            root.update()
+
     # Step 4: Clean up the temporary directory  
     console_text.insert('1.0',"cleaning \n")
     root.update()
@@ -241,6 +270,23 @@ if __name__ == '__main__':
                                 values=[label for label, _ in NAMING_OPTIONS])
     naming_combo.current(1)
     naming_combo.pack()
+
+    # Optional AI naming through a local Ollama instance
+    ai_frame = LabelFrame(root, text="AI naming (Ollama)", font=text_font)
+    ai_frame.pack(fill="x", padx=10, pady=(12, 0))
+    ai_naming_var = BooleanVar(value=ai_naming.is_available(ai_naming.DEFAULT_URL, timeout=1))
+    ai_check = Checkbutton(ai_frame, text="Nazywaj funkcje/metody/klasy przez AI", variable=ai_naming_var, font=text_font)
+    ai_check.pack(anchor="w")
+    ai_url_row = Frame(ai_frame)
+    ai_url_row.pack(fill="x")
+    Label(ai_url_row, text="URL:", font=text_font).pack(side="left")
+    ai_url_var = StringVar(value=ai_naming.DEFAULT_URL)
+    Entry(ai_url_row, textvariable=ai_url_var, font=text_font).pack(side="left", fill="x", expand=True)
+    ai_model_row = Frame(ai_frame)
+    ai_model_row.pack(fill="x")
+    Label(ai_model_row, text="Model:", font=text_font).pack(side="left")
+    ai_model_var = StringVar(value=ai_naming.DEFAULT_MODEL)
+    Entry(ai_model_row, textvariable=ai_model_var, font=text_font).pack(side="left", fill="x", expand=True)
 
     decompile_button = Button(root, text="Start Decompiling", command=start_decompiling,font=text_font)
     decompile_button.pack(pady=20)
