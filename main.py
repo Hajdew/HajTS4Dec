@@ -355,14 +355,15 @@ if __name__ == '__main__':
     ai_model_var = StringVar(value=ai_naming.DEFAULT_MODEL)
     Entry(ai_model_row, textvariable=ai_model_var, font=text_font).pack(side="left", fill="x", expand=True)
 
-    decompile_button = Button(root, text="Start Decompiling", command=start_decompiling,font=text_font)
-    decompile_button.pack(pady=20)
+    start_row = Frame(root)
+    start_row.pack(fill="x", padx=10, pady=20)
+    decompile_button = Button(start_row, text="Start Decompiling", command=start_decompiling,font=text_font)
+    decompile_button.pack(side="left", padx=(0, 10))
+    progress_bar = ttk.Progressbar(start_row, orient="horizontal", mode="determinate", maximum=1, value=0)
+    progress_bar.pack(side="left", fill="x", expand=True)
 
     progress_label = Label(root, text="",font=text_font)
     progress_label.pack()
-
-    progress_bar = ttk.Progressbar(root, orient="horizontal", mode="determinate", maximum=1, value=0)
-    progress_bar.pack(fill="x", padx=10, pady=(0, 6))
 
         # Add a button to toggle console output
     Label(root, text="Output:").pack(side="top", anchor="nw")
