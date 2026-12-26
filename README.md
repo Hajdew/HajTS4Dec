@@ -11,8 +11,49 @@ You can use it if you found bug and want to fix it or just you are curious what 
 
 ## Usage
 1. Run the script and select a `.ts4script` file via the GUI.
-2. Click "Start Decompiling" to decompile the `.pyc` files.
-3. The results will be saved to `./modfile_decompiled/` and the process will be logged.
+2. Choose a **Naming convention** for functions, methods and classes:
+   - **snake_case (PEP 8)** (default, recommended) – functions and methods in `snake_case`, classes in `PascalCase`,
+   - **camelCase** – functions and methods in `camelCase`, classes in `PascalCase`,
+   - **Bez zmian** – leave the original names from the bytecode untouched.
+3. Click "Start Decompiling" to decompile the `.pyc` files.
+4. The results will be saved to `./modfile_decompiled/` and the process will be logged.
+
+The convention is applied automatically to every decompiled file: names of
+`def`/`class` definitions and all their usages in the file (calls, attributes,
+references) are renamed together. Special names (`__init__`, `__name__`, …)
+and names that already match the convention are left unchanged; if the new
+name would collide with an existing name, that rename is skipped.
+
+You can also run the renaming on a single file from the command line:
+
+```bash
+python naming.py path/to/file.py snake_case
+python naming.py path/to/file.py camelCase
+```
+
+### AI naming (optional, local Ollama)
+
+In the **AI naming (Ollama)** box you can turn on automatic naming of
+functions, methods and classes by a local model. It uses
+[Ollama](https://ollama.com/) at `http://127.0.0.1:11434` (editable in the
+GUI, env vars `HAJTS4DEC_OLLAMA_URL` / `HAJTS4DEC_OLLAMA_MODEL`, default model
+`qwen2.5-coder:7b`). No extra Python packages are needed.
+
+```bash
+ollama pull qwen2.5-coder:7b
+ollama serve
+```
+
+When the checkbox is on, after decompilation every file is sent to the model
+with the list of its `def`/`class` names. The model replies with a JSON
+mapping `old name -> new descriptive name` (a single request, no per-name
+questions). The result is applied automatically, but always validated first:
+names must be valid identifiers (not keywords, not dunder names), functions
+and methods are converted to `snake_case`, classes to `PascalCase`, names
+colliding with existing identifiers are skipped and the final code must pass
+`ast.parse`. If Ollama is not running or returns something unusable, the file
+stays as produced by the convention step and the error is logged. The checkbox
+is pre-selected when Ollama is detected at startup.
 
 ### Requirements
 - Python 3.x
@@ -20,6 +61,8 @@ You can use it if you found bug and want to fix it or just you are curious what 
 
 ### Features
 - Decompiles `.pyc` files using `uncompyle6` with a fallback to `decompyle3`.
+- Automatic naming of functions, methods and classes according to the chosen convention (`naming.py`).
+- Optional AI naming through a local Ollama model (`ai_naming.py`) – applied automatically, validated with `ast.parse`.
 - Logs errors and `.pyc` file metadata.
 - Graphical User Interface for selecting `.ts4script` files.
  
@@ -30,7 +73,7 @@ Instructions on how to install and set up the project locally.
 
 ```bash
 # Clone the repository
-git clone git clone https://github.com/hajdew/HajTS4Dec
+git clone https://github.com/hajdew/HajTS4Dec
 
 # Change into the project directory
 cd HajTS4Dec
