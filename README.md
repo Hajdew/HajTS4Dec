@@ -100,7 +100,10 @@ skipped before any request is made.
 The GUI console shows progress counters (`[Decompile i/N]`, `[Copy i/N]`,
 `[AI i/N] file`) and the status label under the buttons shows the current
 step; after the AI pass a summary line reports how many files were changed,
-skipped or failed.
+skipped or failed. The progress bar next to Start Decompiling is weighted by
+file size during decompiling/copying (not by file count), and during the AI
+pass it shows progress **within the current file** (per chunk for large
+files, resetting for each file).
 
 ### Requirements
 - Python 3.x

@@ -185,9 +185,20 @@ def start_decompiling():
             for file_info in all_pyc_files
         }
 
-        set_progress(len(futures), 0)
+        # Postęp wagowy rozmiarem plików (nie liczbą): duży plik rusza pasek bardziej niż mały.
+        file_sizes = {}
+        for info in futures.values():
+            path = os.path.join(info[0], info[1])
+            try:
+                file_sizes[info] = os.path.getsize(path)
+            except OSError:
+                file_sizes[info] = 0
+        total_bytes = sum(file_sizes.values()) or 1
+        done_bytes = 0
+        set_progress(total_bytes, 0)
         for done_count, future in enumerate(tqdm(as_completed(futures), total=len(futures), desc="Decompiling files", unit="file"), 1):
-            set_progress(len(futures), done_count)
+            done_bytes += file_sizes.get(futures[future], 0)
+            set_progress(total_bytes, done_bytes)
             progress_label.config(text=f"Decompiling: {done_count}/{len(futures)}")
             try:
                 result = future.result()
@@ -209,9 +220,19 @@ def start_decompiling():
             for file_info in another_files
         }
 
-        set_progress(len(futures), 0)
+        copy_sizes = {}
+        for info in futures.values():
+            path = os.path.join(info[0], info[1])
+            try:
+                copy_sizes[info] = os.path.getsize(path)
+            except OSError:
+                copy_sizes[info] = 0
+        copy_total = sum(copy_sizes.values()) or 1
+        copy_done = 0
+        set_progress(copy_total, 0)
         for done_count, future in enumerate(tqdm(as_completed(futures), total=len(futures), desc="Copy files", unit="file"), 1):
-            set_progress(len(futures), done_count)
+            copy_done += copy_sizes.get(futures[future], 0)
+            set_progress(copy_total, copy_done)
             result = future.result()
             console_text.insert('1.0', f"[Copy {done_count}/{len(futures)}] " + result + " \n")
             root.update()
@@ -236,17 +257,25 @@ def start_decompiling():
         root.update()
         for ai_index, output_py in enumerate(ai_targets, 1):
             prefix = f"[AI {ai_index}/{ai_total}] "
-            set_progress(ai_total, ai_index)
+            # Pasek per plik: w obrębie bieżącego pliku (po chunkach dla dużych plików).
+            def ai_progress(done_chunks, total_chunks, _index=ai_index, _path=output_py):
+                set_progress(total_chunks, done_chunks)
+                progress_label.config(
+                    text=f"AI {ai_index}/{ai_total}: {os.path.basename(_path)} (fragment {done_chunks}/{total_chunks})")
+                root.update()
+
             progress_label.config(text=f"AI naming (Ollama: {ai_model}): {ai_index}/{ai_total}")
             try:
                 with open(output_py, 'r', encoding='utf-8') as f:
                     source = f.read()
                 if not naming.is_obfuscated(source):
                     ai_skipped += 1
+                    set_progress(1, 1)
                     console_text.insert('1.0', prefix + f"AI pominięte (nieobfuskowany plik): {output_py} \n")
                     root.update()
                     continue
-                new_source, ai_mapping = ai_naming.rename_source_with_ai(source, url=ai_url, model=ai_model)
+                new_source, ai_mapping = ai_naming.rename_source_with_ai(
+                    source, url=ai_url, model=ai_model, progress=ai_progress)
                 if ai_mapping:
                     with open(output_py, 'w', encoding='utf-8') as f:
                         f.write(new_source)

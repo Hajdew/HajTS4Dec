@@ -329,18 +329,24 @@ def _names_in_text(names, text):
     return {name for name in names if re.search(r"(?<![A-Za-z0-9_])" + re.escape(name) + r"(?![A-Za-z0-9_])", text)}
 
 
-def _request_chunked(source, tree, functions, classes, placeholders, url, model, timeout):
+def _request_chunked(source, tree, functions, classes, placeholders, url, model, timeout, progress=None):
     """Dla dużych plików: pyta model o każdy fragment osobno i scala propozycje.
 
     O funkcje/metody/klasy pytamy tylko we fragmencie, w którym dana definicja
     się zaczyna (żeby nie wysyłać 57 razy tego samego pytania o jedną klasę);
     o placeholdery (zmienne/atrybuty) — we fragmentach, w których występują.
+    `progress(done, total)` jest wołane przed każdym fragmentem (postęp w obrębie pliku).
     """
     chunks = _split_source_chunks(source, tree)
     merged = {}
     errors = []
     requests = 0
     for index, (chunk, owners) in enumerate(chunks, 1):
+        if progress is not None:
+            try:
+                progress(index - 1, len(chunks))
+            except Exception:
+                pass
         chunk_functions = functions & owners
         chunk_classes = classes & owners
         chunk_placeholders = _names_in_text(placeholders, chunk)
@@ -356,16 +362,23 @@ def _request_chunked(source, tree, functions, classes, placeholders, url, model,
             continue
         for old, new in part.items():
             merged.setdefault(old, new)
+    if progress is not None:
+        try:
+            progress(len(chunks), len(chunks))
+        except Exception:
+            pass
     if errors and not merged and requests and len(errors) == requests:
         raise AiNamingError("Nie udało się nazwać dużego pliku (%d fragmentów): %s" % (requests, errors[0]))
     return merged
 
 
-def request_suggestions(source, url=None, model=None, timeout=DEFAULT_TIMEOUT):
+def request_suggestions(source, url=None, model=None, timeout=DEFAULT_TIMEOUT, progress=None):
     """Pyta model Ollama o nowe nazwy dla definicji z kodu źródłowego.
 
     Duże pliki (> ``CHUNK_MAX_CHARS``) są dzielone na fragmenty i model jest
     pytany o każdy z nich osobno; propozycje są scalane.
+    `progress(done, total)` raportuje postęp w obrębie tego pliku (po chunkach);
+    dla małych plików jest to po prostu 0/1 przed zapytaniem i 1/1 po nim.
     """
     source = source.lstrip("\ufeff")
     try:
@@ -376,11 +389,21 @@ def request_suggestions(source, url=None, model=None, timeout=DEFAULT_TIMEOUT):
     placeholders = _placeholder_names(tree)
     if len(source) > CHUNK_MAX_CHARS:
         return _request_chunked(source, tree, functions, classes, placeholders,
-                                url or DEFAULT_URL, model or DEFAULT_MODEL, timeout)
+                                url or DEFAULT_URL, model or DEFAULT_MODEL, timeout, progress=progress)
     prompt = _build_prompt(source, functions, classes, placeholders)
     if prompt is None:
         return {}
+    if progress is not None:
+        try:
+            progress(0, 1)
+        except Exception:
+            pass
     content = _ollama_chat(url or DEFAULT_URL, model or DEFAULT_MODEL, prompt, timeout=timeout)
+    if progress is not None:
+        try:
+            progress(1, 1)
+        except Exception:
+            pass
     return parse_suggestions(content)
 
 
@@ -443,7 +466,7 @@ def _is_obfuscated(tree):
     return bool(_placeholder_names(tree))
 
 
-def rename_source_with_ai(source, url=None, model=None, timeout=DEFAULT_TIMEOUT):
+def rename_source_with_ai(source, url=None, model=None, timeout=DEFAULT_TIMEOUT, progress=None):
     """Zwraca (nowy_kod, mapowanie) po podmianie nazw zaproponowanych przez AI.
 
     Nieobfuskowane pliki (czytelne nazwy, brak placeholderów) są pomijane
@@ -456,7 +479,7 @@ def rename_source_with_ai(source, url=None, model=None, timeout=DEFAULT_TIMEOUT)
         return source, {}
     if not _is_obfuscated(tree):
         return source, {}
-    suggestions = request_suggestions(source, url=url, model=model, timeout=timeout)
+    suggestions = request_suggestions(source, url=url, model=model, timeout=timeout, progress=progress)
     mapping = sanitize_suggestions(source, suggestions)
     if not mapping:
         return source, {}

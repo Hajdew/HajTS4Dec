@@ -274,6 +274,25 @@ class AiNamingTestCase(unittest.TestCase):
         self.assertEqual(mapping, {"BigClass": "RenamedClass"})
         self.assertIn("class RenamedClass:", new_source)
 
+    def test_progress_callback_reports_per_file_chunks(self):
+        source = "\n".join(
+            "def func_%d(var_%d):\n    return var_%d\n" % (i, i, i) for i in range(20))
+        calls = []
+
+        def fake_chat(url, model, prompt, timeout=0):
+            return '{}'
+
+        with mock.patch.object(ai_naming, "CHUNK_MAX_CHARS", 300), \
+                mock.patch.object(ai_naming, "_ollama_chat", side_effect=fake_chat):
+            ai_naming.rename_source_with_ai(source, progress=lambda done, total: calls.append((done, total)))
+
+        self.assertTrue(calls)
+        self.assertTrue(all(total == calls[0][1] for _done, total in calls))
+        self.assertEqual(calls[0][0], 0)
+        self.assertEqual(calls[-1], (calls[0][1], calls[0][1]))
+        dones = [d for d, _t in calls]
+        self.assertEqual(dones, sorted(dones))
+
     def test_chunk_error_does_not_discard_other_chunks(self):
         source = "\n".join(
             "def func_%d(var_%d):\n    return var_%d\n" % (i, i, i) for i in range(20))
