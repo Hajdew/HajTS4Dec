@@ -1,6 +1,6 @@
 # TS4Script Decompiler
-This is Decompiler for .ts4script file formats, this format is used for The Sims 4 Mods with Scripts.
-You can use it if you found bug and want to fix it or just you are curious what is under the engine, Remember Mods can have Licences!
+This is a decompiler for the `.ts4script` format used by script mods for The Sims 4.
+You can use it if you found a bug and want to fix it, or just out of curiosity about what is under the engine. Remember: mods can have licenses!
 
 
 ## Table of Contents
@@ -14,7 +14,7 @@ You can use it if you found bug and want to fix it or just you are curious what 
 2. Choose a **Naming convention** for functions, methods and classes:
    - **snake_case (PEP 8)** (default, recommended) – functions and methods in `snake_case`, classes in `PascalCase`,
    - **camelCase** – functions and methods in `camelCase`, classes in `PascalCase`,
-   - **Bez zmian** – leave the original names from the bytecode untouched.
+   - **No changes** – leave the original names from the bytecode untouched.
 3. Click "Start Decompiling" to decompile the `.pyc` files.
 4. The results will be saved to `./modfile_decompiled/` and the process will be logged.
 
@@ -24,7 +24,7 @@ only: names of `def`/`class` definitions and all their usages in the file
 obfuscated when it contains non-ASCII identifiers or `func_N`/`cls_N`/`var_N`
 placeholders. Plain mods with readable names (e.g. WonderfulWhims) are left
 completely untouched — no snake_case conversion and no AI naming
-(`AI pominięte (nieobfuskowany plik)` in the GUI). Special names
+(`AI skipped (file is not obfuscated)` in the GUI). Special names
 (`__init__`, `__name__`, …) and names that already match the convention are
 left unchanged; if the new name would collide with an existing name, that
 rename is skipped.
@@ -36,7 +36,7 @@ module aliases in the bytecode) are replaced with readable placeholders:
 attributes and aliases (`naming.replace_non_ascii_identifiers`). All usages in
 the file are renamed consistently, string literals are untouched, taken names
 are skipped, and the result is validated with `ast.parse`. This cleanup runs
-for every convention, including `Bez zmian`.
+for every convention, including `No changes`.
 
 You can also run the renaming on a single file from the command line:
 
